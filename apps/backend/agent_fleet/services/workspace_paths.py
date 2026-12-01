@@ -6,6 +6,12 @@ from ..core.config import Settings, get_settings
 from ..core.errors import ValidationFailedError
 
 
+def run_folder(workspace_path: str | None, run_id: str, settings: Settings | None = None) -> Path:
+    """The folder a run works in: its workspace_path, or its own folder in data/workspaces."""
+    settings = settings or get_settings()
+    return Path(workspace_path) if workspace_path else settings.data_dir / "workspaces" / run_id
+
+
 def resolve_workspace_path(raw: str | None, settings: Settings | None = None) -> str | None:
     """Return the canonical path, or raise if it is outside every allowed root."""
     if raw is None or not raw.strip():

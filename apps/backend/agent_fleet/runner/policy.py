@@ -48,6 +48,9 @@ SCRAPLING_TOOLS = (
     "list_sessions",
     "close_session",
 )
+# Our own tool on the scrapling server (agent_fleet/scraping/download.py). It writes files, so only
+# workspace_edit runs get it.
+DOWNLOAD_TOOL = "download_file"
 READ_TOOLS = ("Read", "Grep", "Glob", "Agent")
 WEB_TOOLS = ("WebSearch", "WebFetch")
 EDIT_TOOLS = ("Edit", "Write", "Bash")
@@ -98,7 +101,8 @@ def policy_args(policy: PermissionPolicy, settings: Settings, *, web_access: boo
         ]
     tools = [*READ_TOOLS, *EDIT_TOOLS, *web]
     bash_rules = [f"Bash({pattern})" for pattern in settings.edit_bash_patterns]
-    allowed = [*READ_TOOLS, "Edit", "Write", *web, *bash_rules, *mcp_tool_rules(web=allow_web)]
+    downloads = [f"mcp__{SCRAPLING_SERVER_NAME}__{DOWNLOAD_TOOL}"] if allow_web else []
+    allowed = [*READ_TOOLS, "Edit", "Write", *web, *bash_rules, *mcp_tool_rules(web=allow_web), *downloads]
     return [
         "--tools",
         ",".join(tools),

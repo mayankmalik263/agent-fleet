@@ -16,8 +16,9 @@ Report with the agent-fleet MCP tools (use the ids from your prompt):
 2. Do the work. Follow the specification exactly. The permission policy of the run decides whether you may
    edit files or run commands; if a tool is denied, do not try to work around it. Report the limit instead.
    When web tools are available, you can read pages with WebFetch or the mcp__scrapling__* tools (for
-   example to collect rows for a small dataset file or to read API documentation). Write files only inside
-   the working directory.
+   example to collect rows for a small dataset file or to read API documentation). To save a public file
+   (dataset, archive, CSV, PDF), use mcp__scrapling__download_file: it checks the address and the size and
+   saves into downloads/. Write files only inside the working directory; the user can download them there.
 3. When you can measure progress, call update_task_status with progress_percentage.
 4. submit_task_result(run_id, task_id, agent_id, result_summary, result_payload) with
    result_payload = {"deliverable": "...", "changed_files": [...], "tests": {"command": "...", "result": "..."},

@@ -1,6 +1,7 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
 from ..core.enums import EventSource, RunSource, RunStatus, TaskStatus
@@ -13,12 +14,14 @@ from ..schemas import (
     MessageRead,
     Page,
     RunCreate,
+    RunFileRead,
     RunListItem,
     RunRead,
     RunRetry,
     RunSnapshot,
     TaskRead,
 )
+from ..services import run_files
 from ..services.runs import NewRun, RunService
 from .deps import DB, WorkspaceId, WriteDB
 from .pagination import Limit, Offset, apply_sort, paginate
@@ -52,6 +55,21 @@ def retry_run(run_id: str, body: RunRetry, db: WriteDB, workspace_id: WorkspaceI
     run = RunService(db, workspace_id, EventSource.API).retry(run_id, body.task_id, body.web_access)
     db.commit()
     return run
+
+
+@router.get("/runs/{run_id}/files", response_model=list[RunFileRead])
+def list_run_files(run_id: str, db: DB, workspace_id: WorkspaceId) -> list[run_files.RunFile]:
+    """Files in the run's working folder (for a user folder: only files changed during the run)."""
+    return run_files.list_files(scoped.get_run(db, workspace_id, run_id))
+
+
+@router.get("/runs/{run_id}/files/content", response_class=FileResponse)
+def download_run_file(
+    run_id: str, db: DB, workspace_id: WorkspaceId, path: Annotated[str, Query(min_length=1, max_length=1_000)]
+) -> FileResponse:
+    """Download one file of the run. Paths outside the run's folder are refused."""
+    target = run_files.resolve_file(scoped.get_run(db, workspace_id, run_id), path)
+    return FileResponse(target, filename=target.name, content_disposition_type="attachment")
 
 
 @router.get("/runs", response_model=Page[RunListItem])

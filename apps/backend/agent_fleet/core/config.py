@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     # Policy for runs that do not choose one. workspace_edit lets agents create files (datasets, code,
     # documents). Without a workspace_path a run edits only its own folder in data/workspaces.
     default_permission_policy: PermissionPolicy = PermissionPolicy.WORKSPACE_EDIT
+    # Size limit of the download_file tool (runs with web access and file edits). Larger files: link only.
+    download_max_mb: int = Field(default=1024, ge=1, le=100_000)
     # Test runners (pytest, npm test) execute project code; add them only for trusted workspaces.
     edit_bash_allowlist: str = "git status,git diff *,git log *"
     keep_api_key_env: bool = False

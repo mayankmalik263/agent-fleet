@@ -9,6 +9,7 @@ from typing import Any
 
 from scrapling.core.ai import ScraplingMCPServer
 
+from . import download
 from .guard import BlockedUrlError, check_public_url
 
 log = logging.getLogger("agent_fleet.scraping")
@@ -55,6 +56,12 @@ class GuardedScraplingServer(ScraplingMCPServer):
     browser_fetch = guard_url(ScraplingMCPServer.browser_fetch)  # type: ignore[assignment]
     session_make_request = guard_url(ScraplingMCPServer.session_make_request)  # type: ignore[assignment]
     browser_open = no_remote_browser(ScraplingMCPServer.browser_open)  # type: ignore[assignment]
+
+    def _build_server(self, host: str, port: int) -> Any:
+        server = super()._build_server(host, port)
+        if download.enabled():
+            download.register(server)  # only for runs that may write files
+        return server
 
 
 def main() -> None:

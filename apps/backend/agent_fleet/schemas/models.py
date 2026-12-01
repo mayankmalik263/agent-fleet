@@ -67,6 +67,12 @@ class RunCreate(BaseModel):
     )
 
 
+class RunFileRead(BaseModel):
+    path: str = Field(description="Path relative to the run's working folder")
+    size: int
+    modified_at: datetime
+
+
 class RunRetry(BaseModel):
     task_id: str | None = Field(default=None, description="Retry only this task. Omit to retry the whole run.")
     web_access: bool | None = Field(default=None, description="Default: the value of the original run")

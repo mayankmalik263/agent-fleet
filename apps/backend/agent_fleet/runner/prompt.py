@@ -11,8 +11,14 @@ POLICY_TEXT = {
     "directory. Editing files and running shell commands is not allowed and will be denied.",
     PermissionPolicy.WORKSPACE_EDIT: "workspace edit: you and the executor may create and edit files inside the "
     "working directory (for example a downloaded dataset sample, a script or a document). Only allowlisted shell "
-    "commands run; destructive commands are denied.",
+    "commands run; destructive commands are denied. The user sees every file in the working directory under "
+    "your answer, with a download link, so mention the files you made.",
 }
+DOWNLOAD_TEXT = (
+    "- downloads: mcp__scrapling__download_file saves a public file (dataset, archive, CSV, PDF) into downloads/ "
+    "in the working directory, with a size limit. Use it when the user wants the files themselves. Files that "
+    "need a login or a data use agreement cannot be downloaded: give the link and the steps.\n"
+)
 
 
 WEB_TEXT = {
@@ -33,6 +39,7 @@ WEB_TEXT = {
 
 def build_prompt(run: Run, root_agent_id: str, defs: dict[str, AgentDefinition]) -> str:
     agents = "\n".join(f"   - {d.name} (model {d.model}): {d.description}" for d in defs.values())
+    extra = DOWNLOAD_TEXT if run.web_access and run.permission_policy == PermissionPolicy.WORKSPACE_EDIT else ""
     return f"""You are the orchestrator of an Agent Fleet run. Agent Fleet shows this work live in a dashboard.
 
 RUN CONTEXT
@@ -41,7 +48,7 @@ RUN CONTEXT
 - permission policy: {POLICY_TEXT[run.permission_policy]}
 - at most {run.max_concurrent_agents} subagents may work at the same time
 - web access: {WEB_TEXT[run.web_access]}
-
+{extra}
 HOW TO WORK
 1. Read the task. Find out what the user wants to GET. If they ask for a thing (a dataset, links, GitHub
    repositories, a file, code, numbers), deliver that thing: real, checked URLs or files. Do not give a

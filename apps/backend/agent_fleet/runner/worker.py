@@ -10,12 +10,11 @@ import socket
 import sys
 import time
 from collections.abc import Callable
-from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..core.config import Settings, get_settings
-from ..core.enums import AgentStatus, EventSource, EventType, RunStatus
+from ..core.enums import AgentStatus, EventSource, EventType, PermissionPolicy, RunStatus
 from ..core.redaction import redact_text
 from ..core.state_machine import RUN_TERMINAL
 from ..database import session_scope
@@ -27,6 +26,7 @@ from ..services.agents import AgentService
 from ..services.events import EventService
 from ..services.queue import RunQueue
 from ..services.runs import MAX_DESCRIPTION, RunService
+from ..services.workspace_paths import run_folder
 from .agent_defs import agents_json, load_definitions
 from .event_mapper import AUTH_ERRORS, StreamMapper
 from .policy import MCP_SERVER_NAME, SCRAPLING_SERVER_NAME
@@ -184,7 +184,7 @@ class Runner:
                 return None
             run_dir = self.settings.data_dir / "runs" / run.id
             run_dir.mkdir(parents=True, exist_ok=True)
-            cwd = Path(run.workspace_path) if run.workspace_path else self.settings.data_dir / "workspaces" / run.id
+            cwd = run_folder(run.workspace_path, run.id, self.settings)
             cwd.mkdir(parents=True, exist_ok=True)
 
             root_id = run.root_agent_id
@@ -224,7 +224,14 @@ class Runner:
                     "type": "stdio",
                     "command": self.python,
                     "args": ["-I", "-m", "agent_fleet.scraping"],
-                    "env": {"AGENT_FLEET_LOG_LEVEL": "WARNING"},
+                    "env": {
+                        "AGENT_FLEET_LOG_LEVEL": "WARNING",
+                        # download_file saves into the run folder, so only runs that may edit files get it.
+                        "AGENT_FLEET_DOWNLOADS": "1"
+                        if run.permission_policy == PermissionPolicy.WORKSPACE_EDIT
+                        else "0",
+                        "AGENT_FLEET_DOWNLOAD_MAX_MB": str(self.settings.download_max_mb),
+                    },
                 }
             mcp_path = run_dir / "mcp.json"
             mcp_path.write_text(json.dumps(mcp_config, indent=2), encoding="utf-8")
