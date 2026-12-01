@@ -50,7 +50,9 @@ When the user asks you to run or record an orchestration:
   - Runner: database queue with conditional-UPDATE claims, leases, recovery, retry only before a session
     starts. Claude Code runs as `claude -p --output-format stream-json --verbose --model <alias>
     --mcp-config <run file> --strict-mcp-config --agents <run file> --permission-prompts none
-    --setting-sources user` plus policy flags. Prompt goes on stdin. API keys are removed from the child env.
+    --setting-sources "" --disable-slash-commands` plus policy flags. Empty setting sources: no workspace or
+    user settings, so the user's plugins (43 agents, 329 skills here) do not enter runs; the login still works.
+    Prompt goes on stdin. API keys are removed from the child env.
   - Default policy is `workspace_edit` (`AGENT_FLEET_DEFAULT_PERMISSION_POLICY`): `acceptEdits`, Bash allowlist,
     destructive commands denied. Without a workspace path the run edits only its own folder
     `data/workspaces/<run id>` (auto-approved, event `approval.approved`); a user folder needs
@@ -60,6 +62,18 @@ When the user asks you to run or record an orchestration:
     0.5.2's own MCP server (17 tools, `mcp__scrapling__*`) used as a package, not copied. `GuardedScraplingServer`
     wraps the URL tools and refuses localhost, private networks, non-http schemes and `cdp_url`; tool schemas stay
     identical (`functools.wraps`). Chromium for the stealth browser comes from `scrapling install` (setup script).
+    The prompt says: retry blocked/empty/JavaScript pages with `browser_fetch_once`; never fetch large files.
+  - `download_file` (our tool on the scrapling server, `scraping/download.py`): public URLs only, every redirect
+    re-checked, saves into `downloads/` of the run folder, limit `AGENT_FLEET_DOWNLOAD_MAX_MB` (1024). Only
+    `workspace_edit` runs with web access get it (env `AGENT_FLEET_DOWNLOADS=1`).
+  - Run files: `GET /runs/{id}/files` (own folder: all files; user folder: changed since start) and
+    `/files/content?path=` (path must stay in the run folder). Panel D lists them with download links.
+  - Follow-ups: `POST /runs/{id}/continue {message}` makes a new run with `continued_from_run_id`, the same
+    folder and settings; `GET /runs/{id}/thread`; the prompt gets the earlier turns (max about 18,000 chars).
+  - Optional usage limit: `usage_limit_pct` (New Run switch, 10%, off by default). The mapper sets
+    `usage_limit_reached`; the runner's keep_going check stops Claude Code; the run fails with a clear message;
+    retry can pass `remove_usage_limit`.
+  - Migrations 0003/0004 use plain `ADD COLUMN` (no table rebuild, no foreign key). Back up the DB first.
   - Agent hierarchy comes from `parent_tool_use_id` of the Agent tool, linked to MCP-registered agents by the
     `AGENT_FLEET_AGENT_ID` marker. Thinking blocks are never stored.
   - The runner's Claude session gets `AGENT_FLEET_RUN_ID`: its MCP tools are confined to that run.
@@ -83,16 +97,29 @@ When the user asks you to run or record an orchestration:
     reset days and prefers Claude's own Settings > Usage for those). The backend still stores them.
   - Migrations on SQLite run with `PRAGMA foreign_keys=OFF` (set in `migrations/env.py`): a batch table
     rebuild with checks on cascade-deletes child rows. `foreign_key_check` runs before commit.
-  - Dashboard: Panel B has "Story" (default, plain sentences) and "Lanes" views; Panel D "Final Answer" is a chat
-    view (request bubble, answer, folded agents' work). New Run defaults: workspace edit, web access on.
-- **Checks:** backend ruff (1 old import-order finding in migration `0001`), mypy, 110 pytest tests (109 pass,
-  1 opt-in real test skipped); web lint, typecheck, 64 Vitest tests, production build. Real Claude Code runs:
+  - Dashboard: Simple view (default, saved in localStorage) shows only Panel D and the usage card; Detailed shows
+    everything. Header: "Runs use: Claude Pro · <email>" from `claude auth status`. Panel B has "Story" and
+    "Lanes"; Panel D "Final Answer" is a chat (earlier turns, request, answer, files, follow-up box, folded
+    agents' work). New Run: starting points, workspace edit and web access on, usage limit off.
+  - Audience: people with their own Claude Pro/Max subscription and no API key; each person runs it locally.
+  - CI: `.github/workflows/ci.yml` (backend on Ubuntu + Windows; web lint, types, tests, build, Playwright).
+- **Checks:** backend ruff + format clean, mypy, 123 pytest tests (122 pass, 1 opt-in real test skipped); web lint,
+  typecheck, 72 Vitest tests, 3 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
+  production build. Real Claude Code runs:
   three on 2026-11-24/25, the web-research retry `ef58a8db` on 2026-11-25, and on 2026-12-01 a one-prompt Haiku
   check that called `mcp__scrapling__make_request` (example.com worked, 127.0.0.1 was blocked), and the real
   retest `e199c8ad` of the friend's dataset task (completed in 4 min, about $0.56, 13 datasets + 6 repos,
-  all 15 checked links return HTTP 200).
+  all 15 checked links return HTTP 200). Later on 2026-12-01: `4e27503a` (download_file saved iris.csv, only 11
+  agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2026-12-01 — Six improvements, 15 commits: own agents only (`--setting-sources ""`), Scrapling stealth-browser
+  retry rule, `download_file` tool and run files API + list, follow-ups (`/continue`, `/thread`, migration 0003),
+  optional usage limit (migration 0004, New Run switch, "Retry without the limit"), Simple view (default) and
+  starting points, Claude account chip and "Who can use it" docs, ruff fix in 0001, Playwright tests, GitHub
+  Actions CI. Local DB migrated 0002 -> 0004 with equal row counts (backup in
+  `D:\Orchestrator\af-recovery\before-0003-0004`). Why: the user's six-point feedback.
 
 - 2026-12-01 — Fast-forward merged `feat/scraping-chat-answer-usage` into `master` and pushed `master`. Git now
   uses the `gh` login (`gh auth setup-git`, account `mayankmalik263`), so plain `git push` works.
@@ -157,15 +184,12 @@ When the user asks you to run or record an orchestration:
 
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
-- Run subagents include every agent from the user's plugins (`--setting-sources user`), not only the 4
-  Agent Fleet agents (seen in run `e199c8ad` session_started payload). Consider limiting this.
-- Agents never escalate to `mcp__scrapling__browser_fetch_once`: Synapse (JavaScript) and figshare (403)
-  pages stayed unread in run `e199c8ad`. The researcher prompt should say: on an empty page, 403 or
-  "enable JavaScript", retry with `browser_fetch_once`; never fetch large files with `make_request`.
-- The Scrapling guard checks the URL an agent gives. A page that a browser session opens can still redirect
-  or load local addresses with JavaScript; Scrapling's "safe" redirect mode covers HTTP redirects only.
-- Agents cannot download large dataset files: `curl`/`wget` stay denied and Python is not in the Bash
-  allowlist. They give checked links and access steps instead; `scrapling` HTTP fetches can save small files.
+- The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).
+- The first GitHub Actions run (after the 2026-12-01 push) must be checked; Windows/Ubuntu differences are possible.
+- The Scrapling guard and `download_file` check the URLs an agent gives (DNS is checked, then fetched again,
+  so DNS rebinding is not fully covered). A browser session page can still load local addresses with JavaScript.
+- Shell commands stay limited (Bash allowlist: git status/diff/log). Runs cannot run Python on downloaded data;
+  in run `e89b65c4` the agent computed averages by hand after a denied command.
 - `D:\Orchestrator\.claude\launch.json` starts the API and dashboard for the app's browser pane (session folder).
 
 - `next dev` listens on all network interfaces (it prints a Network URL). The API stays on 127.0.0.1.
@@ -176,7 +200,7 @@ When the user asks you to run or record an orchestration:
 - `pnpm setup` runs pnpm's own built-in command; use `scripts\setup.ps1` or `pnpm run setup`.
 - Approvals beyond the workspace-edit confirmation (`awaiting_approval`, `approval.requested`) are modelled but not used.
 - The Graphify integration is untested with a real Graphify installation (not installed here).
-- Dashboard: no browser end-to-end tests; graph nodes cannot open the inspector with the keyboard.
+- Dashboard: graph nodes cannot open the inspector with the keyboard. Browser tests cover only 3 flows.
 - The Anthropic API (BYOK) provider is a documented design only; it does not execute.
 - Concurrency limits for subagents are enforced for MCP-registered agents and passed to Claude Code
   (`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`); agents seen only in the stream are recorded, not refused.

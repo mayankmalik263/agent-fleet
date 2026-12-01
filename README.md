@@ -466,6 +466,7 @@ All settings are environment variables with the `AGENT_FLEET_` prefix, read from
 | `AGENT_FLEET_EDIT_BASH_ALLOWLIST` | `git status,git diff *,git log *` | Shell commands allowed in *Workspace edit* runs |
 | `AGENT_FLEET_ALLOW_WEB_TOOLS` | `true` | Default web access (WebSearch, WebFetch, Scrapling tools) for API runs without `web_access`. The New Run form sets it per run |
 | `AGENT_FLEET_DEFAULT_PERMISSION_POLICY` | `workspace_edit` | Policy for runs that do not choose one (`workspace_edit` or `read_only`) |
+| `AGENT_FLEET_DOWNLOAD_MAX_MB` | `1024` | Size limit of the agents' `download_file` tool. Larger files: the agents give the link |
 | `AGENT_FLEET_CLAUDE_PATH` | *(auto-detect)* | Path to the `claude` executable |
 
 The full list with comments is in [`.env.example`](.env.example) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
@@ -518,12 +519,15 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 
 | Check | Tool | Result |
 |---|---|---|
-| Backend lint | ruff | ✅ clean |
-| Backend types | mypy | ✅ clean (67 files) |
-| Backend tests | pytest | ✅ 75 passed, 1 opt-in skipped |
+| Backend lint and format | ruff | ✅ clean |
+| Backend types | mypy | ✅ clean (74 files) |
+| Backend tests | pytest | ✅ 122 passed, 1 opt-in skipped |
 | Frontend lint and types | ESLint, TypeScript | ✅ clean |
-| Frontend tests | Vitest + Testing Library | ✅ 49 passed |
+| Frontend tests | Vitest + Testing Library | ✅ 72 passed |
+| Browser tests | Playwright (Chromium) | ✅ 3 passed |
 | Production build | `next build` | ✅ succeeds |
+
+GitHub Actions runs the same checks on every push and pull request (backend on Ubuntu and Windows).
 
 **No test calls a real model.** A fake Claude Code executable writes realistic `stream-json` for end-to-end runs,
 malformed output, crashes, hangs, authentication errors and more. In the end-to-end test it talks to the **real MCP

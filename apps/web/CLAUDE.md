@@ -3,14 +3,18 @@
 ## Current state
 
 - **What it is:** the dark monitoring console for Agent Fleet (package `@agent-fleet/web`).
-  Home page `/` is the "Multi-Agent Fleet" dashboard: Agent Network (React Flow), Cross-Agent
-  Collaboration (Story view by default, Lanes view), Teamwork Tasks (Retry task), Final Answer (Panel D:
-  chat view with the request bubble, the Markdown answer and the folded agents' work; copy answer, download,
-  Retry run), Agent Inspector drawer and New Run modal (defaults: workspace edit, web access on).
+  Home page `/` is the "Multi-Agent Fleet" dashboard with a Simple / Detailed switch (`hooks/useViewMode.ts`,
+  Simple is the default: only Panel D and the usage card). Detailed: Agent Network (React Flow), Cross-Agent
+  Collaboration (Story / Lanes), Teamwork Tasks (Retry task). Final Answer (Panel D, `features/report/`):
+  earlier turns, request bubble, Markdown answer, run files (`RunFiles.tsx`), follow-up box
+  (`Conversation.tsx`), folded agents' work; Retry run / with web access / without the limit. Header: Claude
+  account chip and usage card (`features/usage/`). New Run: starting points, usage limit switch (off).
 - **Stack:** Next.js 16.4.6 (App Router, Turbopack), React 19.3.1, TypeScript 6.0.3 (strict),
   Tailwind CSS 4.3.5, `@xyflow/react` 13.0.3, TanStack React Query 5.108.4, lucide-react 1.78.0.
-  Tests: Vitest 5.1.1 + Testing Library + jsdom 31. ESLint 10 with `eslint-config-next` 16.4.6.
-- **Run:** `pnpm dev` (port 3000), `pnpm build`, `pnpm start`, `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+  Tests: Vitest 5.1.1 + Testing Library + jsdom 31; Playwright 1.65.1 browser tests in `e2e/` (API answered
+  with test data). ESLint 10 with `eslint-config-next` 16.4.6.
+- **Run:** `pnpm dev` (port 3000), `pnpm build`, `pnpm start`, `pnpm lint`, `pnpm typecheck`, `pnpm test`,
+  `pnpm test:e2e` (after `pnpm build`; serves on port 3100).
   API URL: `NEXT_PUBLIC_AGENT_FLEET_API_URL` (default `http://127.0.0.1:8420`).
 - **Folders:**
   - `app/` routes: `/`, `/network`, `/runs`, `/tasks`, `/messages`, `/agents`, `/providers`, `/settings`.
@@ -32,6 +36,11 @@
   - Our CSS loads before React Flow CSS so the `@layer` order puts `xyflow` above Tailwind base.
 
 ## Change log
+
+- 2026-12-01 — Run files list, follow-up box and earlier turns, usage limit switch and "Retry without the
+  limit", Simple view (default) and starting points, Claude account chip, Playwright tests (`e2e/`,
+  `playwright.config.ts`). Why: the user's six-point feedback. Checks: lint, typecheck, 72 tests, 3 browser
+  tests, build.
 
 - 2026-12-01 — Claude usage card shows only the run's share; the limit bars and reset times were removed
   (they did not match the user's account). Checks: lint, typecheck, 64 tests.

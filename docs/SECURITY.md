@@ -23,6 +23,8 @@ Local mode assumes:
 | Claude credentials | Agent Fleet reads, copies or leaks them | No credential access; safe detection fields only (3.2) |
 | API key billing | A run uses an API key instead of the subscription by accident | API key variables removed from the child environment (3.3) |
 | Files on the computer | An agent edits or deletes files outside the intended folder | Workspace roots, edits by default only in the run's own folder, confirmation for other folders, permission policy, deny list (3.4, 3.5) |
+| Downloads | An agent saves a huge file, writes outside the run folder, or downloads from a local address | `download_file` checks every URL and redirect with the public-address guard, saves only into `downloads/` with a cleaned file name, stops at `AGENT_FLEET_DOWNLOAD_MAX_MB` and deletes the partial file; only `workspace_edit` runs get it |
+| Run files over the API | A request reads a file outside the run folder | `GET /runs/{id}/files/content` resolves the path and refuses anything outside the run folder (404) |
 | Local services | A web page tells an agent to call the local API or another local service | The Scrapling tools refuse localhost and private network addresses and `cdp_url` (`agent_fleet/scraping/guard.py`); Scrapling refuses redirects to private addresses |
 | The unattended runner session | An untrusted workspace injects hooks, MCP servers, settings or Python modules | `--strict-mcp-config`, empty `--setting-sources`, `python -I` (3.6) |
 | Command execution | Prompt text breaks out of an argument | Argument arrays, no shell, native binary instead of `.cmd` shim (3.7) |

@@ -83,6 +83,12 @@ Panel B has two views. **Story** is the default, because the lane chart was hard
   the user is at the bottom. Rows of other agents dim when an agent is selected.
 - Lanes: the time chart below.
 
+## 4a. Simple and Detailed views
+
+The header has a **Simple / Detailed** switch (`hooks/useViewMode.ts`, saved in localStorage, default Simple).
+Simple shows only Panel D (the conversation, files and follow-up box) and the Claude usage card. Detailed shows the
+full dashboard. The header also shows the Claude account that runs use (`features/usage/ClaudeAccount.tsx`).
+
 ## 5a. Panel D: Final Answer
 
 `features/report/ReportPanel.tsx` shows the run like a Claude chat. The task description is the user's

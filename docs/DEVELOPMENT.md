@@ -172,6 +172,7 @@ repository root (`apps/backend/agent_fleet/core/config.py`). Environment variabl
 | `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS` | empty | `;` or `,` separated | Folders that runs may use (besides `data/workspaces`) |
 | `AGENT_FLEET_ALLOW_WEB_TOOLS` | `true` | | Default `web_access` for runs that do not set it (the New Run form sets it). Web access includes the Scrapling MCP tools |
 | `AGENT_FLEET_DEFAULT_PERMISSION_POLICY` | `workspace_edit` | `workspace_edit`, `read_only` | Policy for runs that do not set one. Without a workspace path, edits stay in the run's own folder |
+| `AGENT_FLEET_DOWNLOAD_MAX_MB` | `1024` | 1–100000 | Size limit of the `download_file` tool (runs with web access and file edits) |
 | `AGENT_FLEET_EDIT_BASH_ALLOWLIST` | `git status,git diff *,git log *` | comma separated | Bash patterns for `workspace_edit` runs. Test runners (`pytest *`, `npm test *`) run project code; add them only for trusted folders |
 | `AGENT_FLEET_KEEP_API_KEY_ENV` | `false` | | Keep `ANTHROPIC_API_KEY` / `ANTHROPIC_AUTH_TOKEN` for Claude Code |
 | `AGENT_FLEET_COMMERCIAL_MODE` | `false` | | `true` stops the runner |
