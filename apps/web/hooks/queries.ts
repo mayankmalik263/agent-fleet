@@ -14,6 +14,7 @@ export const queryKeys = {
   messages: (runId: string) => ["messages", runId] as const,
   approvals: (runId: string) => ["approvals", runId] as const,
   files: (runId: string) => ["files", runId] as const,
+  thread: (runId: string) => ["thread", runId] as const,
 };
 
 export function useOverview() {
@@ -36,6 +37,11 @@ export function useSnapshot(runId: string | null) {
 /** Files of a run. While the run works, the list refreshes every 5 seconds. */
 export function useRunFiles(runId: string, live: boolean) {
   return useQuery({ queryKey: queryKeys.files(runId), queryFn: () => api.runFiles(runId), refetchInterval: live ? 5_000 : false });
+}
+
+/** The conversation of a run (earlier runs first). Only runs that continue another run have one. */
+export function useRunThread(runId: string, enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.thread(runId), queryFn: () => api.runThread(runId), enabled });
 }
 
 export function useSystemStatus(options: { enabled?: boolean; refetchInterval?: number | false } = {}) {

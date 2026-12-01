@@ -10,6 +10,7 @@ import type {
   Overview,
   Page,
   ProviderStatus,
+  RunContinue,
   RunCreate,
   RunFile,
   RunListItem,
@@ -129,6 +130,9 @@ export const api = {
     apiFetch<RunRead>(`${v1}/runs`, { method: "POST", body: JSON.stringify(body) }),
   retryRun: (id: string, body: RunRetry = {}) =>
     apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/retry`, { method: "POST", body: JSON.stringify(body) }),
+  continueRun: (id: string, body: RunContinue) =>
+    apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/continue`, { method: "POST", body: JSON.stringify(body) }),
+  runThread: (id: string) => apiFetch<RunRead[]>(`${v1}/runs/${encodeURIComponent(id)}/thread`),
   cancelRun: (id: string) =>
     apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   snapshot: (id: string) => apiFetch<RunSnapshot>(`${v1}/runs/${encodeURIComponent(id)}/snapshot`),

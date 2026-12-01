@@ -129,6 +129,34 @@ describe("Final Answer (Panel D)", () => {
     expect(link.getAttribute("href")).toContain(`/api/v1/runs/${RUN_ID}/files/content?path=downloads%2Fbrats_sample.csv`);
   });
 
+  it("sends a follow-up and opens the new run", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({
+      [`POST /api/v1/runs/${RUN_ID}/continue`]: () => ({ status: 201, body: makeRun({ id: "run-next", status: "queued" }) }),
+    });
+    const run = makeRun({ status: "completed", source: "dashboard", final_summary: "Two datasets.", completed_at: "2026-12-01T16:01:00Z" });
+    renderWithClient(<ReportPanel run={run} tasks={[]} agents={agents} runEnded />);
+    const box = screen.getByRole("form", { name: "Follow-up" });
+    const send = within(box).getByRole("button", { name: /Send/ });
+    expect(send).toBeDisabled();
+    await user.type(within(box).getByLabelText("Ask a follow-up question"), "Write a download script");
+    await user.click(send);
+    const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/continue"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ message: "Write a download script" });
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith("/?run=run-next", { scroll: false }));
+  });
+
+  it("shows the earlier turns of a conversation and no follow-up box while running", async () => {
+    const first = makeRun({ id: "run-0", task_description: "Find datasets", status: "completed", final_summary: "BraTS and LUMIERE." });
+    const current = makeRun({ source: "dashboard", task_description: "Write a script", continued_from_run_id: "run-0" });
+    mockFetch({ [`GET /api/v1/runs/${RUN_ID}/thread`]: [first, current] });
+    renderWithClient(<ReportPanel run={current} tasks={[]} agents={agents} runEnded={false} />);
+    const earlier = await screen.findByLabelText("Earlier conversation");
+    expect(within(earlier).getByText("Find datasets")).toBeInTheDocument();
+    expect(within(earlier).getByText("BraTS and LUMIERE.")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Follow-up" })).toBeNull();
+  });
+
   it("explains a failure and retries with web access", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({ [`POST /api/v1/runs/${RUN_ID}/retry`]: () => ({ status: 201, body: makeRun({ id: "run-retry", status: "queued" }) }) });

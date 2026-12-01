@@ -1,7 +1,7 @@
 "use client";
-import { AlertTriangle, Check, ChevronRight, Copy, Download, FileText, Globe, Loader2, Maximize2, RotateCcw, Sparkles, User } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Copy, Download, FileText, Globe, Loader2, Maximize2, RotateCcw } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { Markdown } from "@/components/ui/Markdown";
 import { Modal } from "@/components/ui/Modal";
@@ -14,6 +14,7 @@ import { durationMs, formatDateTime, formatDuration, shortId } from "@/lib/forma
 import { buildReportMarkdown, estimatedCost } from "@/lib/report";
 import type { AgentRead, RunRead, TaskRead } from "@/lib/types";
 import { ClaudeUsageText } from "../usage/ClaudeUsage";
+import { AssistantMessage, EarlierTurns, FollowUpBox, UserMessage } from "./Conversation";
 import { RunFiles } from "./RunFiles";
 
 export interface ReportPanelProps {
@@ -61,36 +62,15 @@ function TaskResults({ tasks, agents }: { tasks: TaskRead[]; agents: Map<string,
   );
 }
 
-/** The user's task, shown like the user's message in a chat. */
-function UserMessage({ text }: { text: string }) {
-  return (
-    <div className="flex justify-end" aria-label="Your request">
-      <div className="max-w-[85%] rounded-2xl rounded-tr-sm border border-line-soft bg-panel-2 px-3.5 py-2.5">
-        <div className="mb-1 flex items-center justify-end gap-1.5 text-[11px] text-fg-3">
-          You <User aria-hidden size={12} />
-        </div>
-        <p className="line-clamp-6 whitespace-pre-wrap text-[13px] leading-relaxed text-fg">{text}</p>
-      </div>
-    </div>
-  );
-}
-
-/** The orchestrator's reply, shown like Claude's answer in a chat. */
-function AssistantMessage({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex gap-2.5" aria-label="Answer">
-      <div aria-hidden className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-        <Sparkles size={13} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="mb-1 text-[11px] text-fg-3">Orchestrator</div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function ReportBody({ run, tasks, agents, runEnded, onRetry, retrying }: ReportPanelProps & { onRetry: (web?: boolean) => void; retrying: boolean }) {
+function ReportBody({
+  run,
+  tasks,
+  agents,
+  runEnded,
+  onRetry,
+  retrying,
+  composer = false,
+}: ReportPanelProps & { onRetry: (web?: boolean) => void; retrying: boolean; composer?: boolean }) {
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const done = tasks.filter((t) => t.status === "completed").length;
   const webProblem = !run.web_access && /web|internet|search tool|online/i.test(`${run.error_message ?? ""} ${run.final_summary ?? ""}`);
@@ -133,12 +113,14 @@ function ReportBody({ run, tasks, agents, runEnded, onRetry, retrying }: ReportP
 
   return (
     <div className="mx-auto flex max-w-[900px] flex-col gap-4 px-4 py-4">
+      <EarlierTurns run={run} />
       <UserMessage text={run.task_description} />
       <AssistantMessage>
         {main}
         {run.source !== "claude_code" ? <RunFiles runId={run.id} live={!runEnded} /> : null}
         <TaskResults tasks={tasks} agents={agentById} />
       </AssistantMessage>
+      {composer && runEnded && run.source !== "claude_code" ? <FollowUpBox run={run} /> : null}
     </div>
   );
 }
@@ -174,6 +156,9 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
   const onRetry = (web?: boolean) => retry.mutate(web === undefined ? {} : { web_access: web });
 
   const body = <ReportBody run={run} tasks={tasks} agents={agents} runEnded={runEnded} onRetry={onRetry} retrying={retry.isPending} />;
+  const mainBody = (
+    <ReportBody run={run} tasks={tasks} agents={agents} runEnded={runEnded} onRetry={onRetry} retrying={retry.isPending} composer />
+  );
 
   return (
     <Panel
@@ -233,7 +218,7 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
           Retry failed: {errorMessage(retry.error)}
         </p>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{mainBody}</div>
       <Modal open={expanded} onClose={() => setExpanded(false)} title={`Final Answer — ${run.title}`} width={960}>
         <div className="-mx-4 max-h-[75vh] overflow-y-auto">{body}</div>
       </Modal>

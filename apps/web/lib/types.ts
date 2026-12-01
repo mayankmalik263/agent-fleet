@@ -87,6 +87,11 @@ export interface RunFile {
   modified_at: string;
 }
 
+export interface RunContinue {
+  message: string;
+  web_access?: boolean | null;
+}
+
 export interface RunRetry {
   /** Retry only this task. Omit to retry the whole run. */
   task_id?: string | null;
@@ -110,6 +115,8 @@ export interface RunRead {
   max_concurrent_agents: number;
   web_access: boolean;
   retry_of_run_id: string | null;
+  /** The earlier run that this run answers a follow-up to. */
+  continued_from_run_id?: string | null;
   session_id: string | null;
   started_at: string | null;
   completed_at: string | null;
