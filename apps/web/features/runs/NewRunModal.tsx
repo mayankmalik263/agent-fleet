@@ -32,7 +32,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const [description, setDescription] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   const [model, setModel] = useState<"sonnet" | "haiku">("sonnet");
-  const [policy, setPolicy] = useState<PermissionPolicy>("read_only");
+  const [policy, setPolicy] = useState<PermissionPolicy>("workspace_edit");
   const [maxAgents, setMaxAgents] = useState(4);
   const [confirmEdit, setConfirmEdit] = useState(false);
   const [webAccess, setWebAccess] = useState(true);
@@ -52,10 +52,11 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   });
 
   const workspaceEdit = policy === "workspace_edit";
+  // Without a path the run edits only its own empty folder, so no confirmation is needed.
+  const ownFolder = workspaceEdit && workspacePath.trim() !== "";
   const missing: string[] = [];
   if (!description.trim()) missing.push("Enter a task description.");
-  if (workspaceEdit && !workspacePath.trim()) missing.push("Workspace edit needs a workspace path.");
-  if (workspaceEdit && !confirmEdit) missing.push("Confirm that agents may edit files in the workspace.");
+  if (ownFolder && !confirmEdit) missing.push("Confirm that agents may edit files in your folder.");
   if (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 20) missing.push("Max concurrent agents must be 1 to 20.");
 
   const submit = (event: FormEvent) => {
@@ -69,7 +70,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       orchestrator_model: model,
       permission_policy: policy,
       max_concurrent_agents: maxAgents,
-      confirm_workspace_edit: workspaceEdit && confirmEdit,
+      confirm_workspace_edit: ownFolder && confirmEdit,
       web_access: webAccess,
     });
   };
@@ -124,8 +125,8 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
               setConfirmEdit(false);
             }}
           >
+            <option value="workspace_edit">Workspace edit (default)</option>
             <option value="read_only">Read-only</option>
-            <option value="workspace_edit">Workspace edit</option>
           </select>
         </Field>
         <Field label="Max concurrent agents" htmlFor={ids.max}>
@@ -141,27 +142,40 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
         </Field>
       </div>
       <Field
-        label={workspaceEdit ? "Workspace path (required)" : "Workspace path (optional)"}
+        label="Workspace path (optional)"
         htmlFor={ids.path}
-        hint="A folder that the API allows. Agents work inside this folder."
+        hint="A folder that the API allows. Agents work inside this folder. Leave it empty to give the run its own new folder."
       >
-        <input id={ids.path} className="af-input af-mono" value={workspacePath} onChange={(e) => setWorkspacePath(e.target.value)} placeholder={"D:\\projects\\my-repo"} />
+        <input
+          id={ids.path}
+          className="af-input af-mono"
+          value={workspacePath}
+          onChange={(e) => {
+            setWorkspacePath(e.target.value);
+            setConfirmEdit(false);
+          }}
+          placeholder={"D:\\projects\\my-repo"}
+        />
       </Field>
 
       <label htmlFor={ids.web} className="flex items-start gap-2 rounded-md border border-line-soft bg-panel-2/50 px-3 py-2 text-[12px]">
         <input id={ids.web} type="checkbox" className="mt-0.5" checked={webAccess} onChange={(e) => setWebAccess(e.target.checked)} />
         <span>
           <span className="flex items-center gap-1.5 font-medium text-fg">
-            <Globe aria-hidden size={13} className="text-blue" /> Web access (WebSearch and WebFetch)
+            <Globe aria-hidden size={13} className="text-blue" /> Web access (search, web pages and Scrapling scraping)
           </span>
           <span className="block text-fg-2">
-            Needed for research on the internet (papers, documentation, news). Agents send search queries and open web pages.
+            Agents search the internet, open web pages and scrape sites that need a browser (social media, JavaScript pages). Local and private network addresses stay blocked.
             {workspacePath.trim() ? " Turn it off for private code: a web request could carry workspace content." : ""}
           </span>
         </span>
       </label>
 
-      {workspaceEdit ? (
+      {workspaceEdit && !ownFolder ? (
+        <p className="text-[11px] text-fg-3">Agents may create and edit files in the run&apos;s own new folder (for example downloaded data or code).</p>
+      ) : null}
+
+      {ownFolder ? (
         <div role="alert" className="rounded-md border border-orange/50 bg-orange/10 px-3 py-2 text-[12px]">
           <p className="flex items-center gap-2 font-medium text-fg">
             <AlertTriangle aria-hidden size={14} className="text-orange" />
@@ -190,7 +204,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
         </div>
       ) : null}
 
-      {missing.length && (description || workspaceEdit) ? (
+      {missing.length && (description || ownFolder) ? (
         <ul className="text-[11px] text-fg-3" aria-live="polite">
           {missing.map((m) => (
             <li key={m}>{m}</li>

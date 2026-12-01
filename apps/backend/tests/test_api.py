@@ -28,7 +28,9 @@ def test_health_and_status(client):
 def test_create_list_filter_sort_paginate(client):
     a = create(client, title="Alpha")
     b = create(client, title="Beta")
-    assert a["status"] == "queued" and a["event_count"] == 2 and a["source"] == "dashboard"
+    # run.created, approval.approved (default workspace edit in the run's own folder), run.queued
+    assert a["status"] == "queued" and a["event_count"] == 3 and a["source"] == "dashboard"
+    assert a["permission_policy"] == "workspace_edit"
     page = client.get("/api/v1/runs?limit=1&offset=0&sort=title").json()
     assert page["total"] == 2 and page["limit"] == 1 and page["items"][0]["title"] == "Alpha"
     assert client.get("/api/v1/runs?sort=-title").json()["items"][0]["id"] == b["id"]
@@ -38,11 +40,16 @@ def test_create_list_filter_sort_paginate(client):
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "validation_failed"
 
 
-def test_validation_errors_are_consistent(client):
+def test_validation_errors_are_consistent(client, tmp_path):
     r = client.post("/api/v1/runs", json={"task_description": ""})
     assert r.status_code == 422 and r.json()["error"]["code"] == "validation_failed"
-    r = client.post("/api/v1/runs", json={"task_description": "x", "permission_policy": "workspace_edit"})
+    # Workspace edit in a folder that the user names needs confirmation.
+    own = tmp_path / "workspaces" / "repo"
+    own.mkdir()
+    body = {"task_description": "x", "permission_policy": "workspace_edit", "workspace_path": str(own)}
+    r = client.post("/api/v1/runs", json=body)
     assert r.status_code == 422 and "confirm" in r.json()["error"]["message"]
+    assert client.post("/api/v1/runs", json={**body, "confirm_workspace_edit": True}).status_code == 201
     r = client.post("/api/v1/runs", json={"task_description": "x", "execution_provider": "anthropic_api"})
     assert r.status_code == 503 and r.json()["error"]["code"] == "runtime_unavailable"
     r = client.get(f"/api/v1/runs/{uuid.uuid4()}")

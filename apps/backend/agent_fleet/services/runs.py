@@ -52,7 +52,8 @@ class NewRun:
     provider: ProviderName = ProviderName.CLAUDE_CODE_LOCAL
     workspace_path: str | None = None
     orchestrator_model: str = "sonnet"
-    permission_policy: PermissionPolicy = PermissionPolicy.READ_ONLY
+    # None: AGENT_FLEET_DEFAULT_PERMISSION_POLICY.
+    permission_policy: PermissionPolicy | None = None
     max_concurrent_agents: int | None = None
     confirm_workspace_edit: bool = False
     session_id: str | None = None
@@ -88,20 +89,20 @@ class RunService:
             raise ValidationFailedError("max_concurrent_agents must be between 1 and 20")
 
         workspace_path = resolve_workspace_path(data.workspace_path, settings)
-        if data.permission_policy == PermissionPolicy.WORKSPACE_EDIT:
-            # Runner-executed runs need explicit confirmation. For runs started inside Claude Code the
-            # policy is informational: Claude Code's own permission settings govern that session.
-            if data.source != RunSource.CLAUDE_CODE and not data.confirm_workspace_edit:
-                raise ValidationFailedError(
-                    "workspace_edit needs explicit confirmation (confirm_workspace_edit=true)",
-                    details={"field": "confirm_workspace_edit"},
-                )
-            if workspace_path is None:
-                raise ValidationFailedError(
-                    "workspace_edit needs a workspace_path", details={"field": "workspace_path"}
-                )
-
+        policy = data.permission_policy or settings.default_permission_policy
+        # Without a workspace_path the runner gives the run its own empty folder in data/workspaces. Edits
+        # there cannot touch the user's files, so they need no confirmation. Edits in a folder that the user
+        # names need explicit confirmation. For runs started inside Claude Code the policy is informational:
+        # Claude Code's own permission settings govern that session.
         runner_managed = data.source != RunSource.CLAUDE_CODE
+        own_folder = runner_managed and workspace_path is None
+        edit_confirmed = data.confirm_workspace_edit or own_folder
+        if policy == PermissionPolicy.WORKSPACE_EDIT and runner_managed and not edit_confirmed:
+            raise ValidationFailedError(
+                "workspace_edit in your own folder needs explicit confirmation (confirm_workspace_edit=true)",
+                details={"field": "confirm_workspace_edit"},
+            )
+
         now = utcnow()
         run = Run(
             workspace_id=self.workspace_id,
@@ -112,7 +113,7 @@ class RunService:
             provider=data.provider,
             status=RunStatus.QUEUED if runner_managed else RunStatus.RUNNING,
             workspace_path=workspace_path,
-            permission_policy=data.permission_policy,
+            permission_policy=policy,
             orchestrator_model=data.orchestrator_model,
             max_concurrent_agents=max_agents,
             web_access=settings.allow_web_tools if data.web_access is None else data.web_access,
@@ -132,28 +133,34 @@ class RunService:
             source=self.source,
             payload={
                 "source": data.source.value,
-                "permission_policy": data.permission_policy.value,
+                "permission_policy": policy.value,
                 "orchestrator_model": data.orchestrator_model,
                 "web_access": run.web_access,
                 "retry_of_run_id": data.retry_of_run_id,
             },
         )
-        if data.permission_policy == PermissionPolicy.WORKSPACE_EDIT:
+        if policy == PermissionPolicy.WORKSPACE_EDIT:
+            if own_folder:
+                where = "the run's own folder (data/workspaces)"
+            else:
+                where = workspace_path or "the Claude Code session's folder"
             approval = ApprovalRequest(
                 workspace_id=self.workspace_id,
                 run_id=run.id,
                 action_type="workspace_edit",
-                description=f"Allow file edits inside {workspace_path}",
-                status=ApprovalStatus.APPROVED if data.confirm_workspace_edit else ApprovalStatus.PENDING,
-                resolved_at=now if data.confirm_workspace_edit else None,
+                description=f"Allow file edits inside {where}",
+                status=ApprovalStatus.APPROVED if edit_confirmed else ApprovalStatus.PENDING,
+                resolved_at=now if edit_confirmed else None,
             )
             self.session.add(approval)
             self.session.flush()
-            if data.confirm_workspace_edit:
+            if edit_confirmed:
                 self.events.emit(
                     run,
                     EventType.APPROVAL_APPROVED,
-                    "Workspace edit confirmed by the user",
+                    "Edits allowed in the run's own folder (default)"
+                    if own_folder and not data.confirm_workspace_edit
+                    else "Workspace edit confirmed by the user",
                     source=self.source,
                     payload={"approval_id": approval.id},
                 )

@@ -127,7 +127,7 @@ def test_mcp_server_starts_from_a_hostile_workspace(session_factory, workspace_i
     workspace = tmp_path / "workspaces" / "hostile"
     (workspace / "mcp").mkdir(parents=True)
     (workspace / "mcp" / "__init__.py").write_text("raise RuntimeError('workspace code was imported')")
-    run_id = queue_run(session_factory, workspace_id, workspace_path=str(workspace))
+    run_id = queue_run(session_factory, workspace_id, workspace_path=str(workspace), confirm_workspace_edit=True)
     runner = make_runner(session_factory)
     runner.register()
     runner._claim()
@@ -150,6 +150,21 @@ def test_mcp_server_starts_from_a_hostile_workspace(session_factory, workspace_i
     )
     assert "workspace code was imported" not in proc.stderr
     assert json.loads(proc.stdout.splitlines()[0])["result"]["serverInfo"]["name"] == "agent-fleet"
+
+    # The Scrapling server (web access is on by default) also imports "mcp" and must be isolated too.
+    scrapling = json.loads(request.mcp_config_path.read_text())["mcpServers"]["scrapling"]
+    assert scrapling["args"] == ["-I", "-m", "agent_fleet.scraping"]
+    proc = subprocess.run(
+        [scrapling["command"], *scrapling["args"]],
+        input=json.dumps(init) + "\n",
+        cwd=workspace,
+        env={**__import__("os").environ, **scrapling["env"]},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert "workspace code was imported" not in proc.stderr
+    assert json.loads(proc.stdout.splitlines()[0])["result"]["serverInfo"]["name"] == "Scrapling"
 
 
 def test_runner_completes_with_result_text_when_orchestrator_does_not(session_factory, workspace_id, monkeypatch):

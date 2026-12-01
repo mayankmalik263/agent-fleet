@@ -19,7 +19,7 @@ const postBody = (fetchMock: ReturnType<typeof mockFetch>) => {
 };
 
 describe("New Run modal", () => {
-  it("submits the default read-only run with Local Claude Code", async () => {
+  it("submits the default run (workspace edit in its own folder, web on) with Local Claude Code", async () => {
     const user = userEvent.setup();
     const { fetchMock, onCreated } = renderModal({
       "GET /api/v1/system/status": makeSystemStatus(),
@@ -43,28 +43,29 @@ describe("New Run modal", () => {
       execution_provider: "claude_code_local",
       workspace_path: null,
       orchestrator_model: "sonnet",
-      permission_policy: "read_only",
+      permission_policy: "workspace_edit",
       max_concurrent_agents: 4,
       confirm_workspace_edit: false,
       web_access: true,
     });
   });
 
-  it("requires a confirmation and a path for workspace edit", async () => {
+  it("requires a confirmation for workspace edit in your own folder", async () => {
     const user = userEvent.setup();
     const { fetchMock } = renderModal({
       "GET /api/v1/system/status": makeSystemStatus(),
       "POST /api/v1/runs": () => ({ status: 201, body: makeRun({ id: "edit-run" }) }),
     });
     await user.type(screen.getByLabelText("Task description"), "Fix the bug");
-    await user.selectOptions(screen.getByLabelText("Permission policy"), "workspace_edit");
-
-    expect(screen.getByText("Workspace edit lets agents change files in the workspace path.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Permission policy")).toHaveValue("workspace_edit");
     const submit = await screen.findByRole("button", { name: "Start run" });
-    expect(submit).toBeDisabled();
-    expect(screen.getByText("Confirm that agents may edit files in the workspace.")).toBeInTheDocument();
+    // Without a path the run uses its own new folder: no confirmation is needed.
+    expect(submit).toBeEnabled();
+    expect(screen.queryByText("Workspace edit lets agents change files in the workspace path.")).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText("Workspace path (required)"), "D:\\repo");
+    await user.type(screen.getByLabelText("Workspace path (optional)"), "D:\\repo");
+    expect(screen.getByText("Workspace edit lets agents change files in the workspace path.")).toBeInTheDocument();
+    expect(screen.getByText("Confirm that agents may edit files in your folder.")).toBeInTheDocument();
     expect(submit).toBeDisabled();
     await user.click(screen.getByLabelText("I allow agents to edit files in this workspace."));
     expect(submit).toBeEnabled();

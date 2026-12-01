@@ -52,13 +52,18 @@ class RunCreate(BaseModel):
     execution_provider: ProviderName = ProviderName.CLAUDE_CODE_LOCAL
     workspace_path: str | None = Field(default=None, max_length=1_000)
     orchestrator_model: Literal["sonnet", "haiku"] = "sonnet"
-    permission_policy: PermissionPolicy = PermissionPolicy.READ_ONLY
+    permission_policy: PermissionPolicy | None = Field(
+        default=None, description="Default: AGENT_FLEET_DEFAULT_PERMISSION_POLICY (workspace_edit)"
+    )
     max_concurrent_agents: int | None = Field(
         default=None, ge=1, le=20, description="Default: AGENT_FLEET_MAX_CONCURRENT_AGENTS"
     )
-    confirm_workspace_edit: bool = False
+    confirm_workspace_edit: bool = Field(
+        default=False, description="Needed for workspace_edit only when workspace_path names your own folder"
+    )
     web_access: bool | None = Field(
-        default=None, description="Allow WebSearch and WebFetch. Default: AGENT_FLEET_ALLOW_WEB_TOOLS"
+        default=None,
+        description="Allow WebSearch, WebFetch and the Scrapling scraping tools. Default: AGENT_FLEET_ALLOW_WEB_TOOLS",
     )
 
 

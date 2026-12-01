@@ -6,6 +6,8 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .enums import PermissionPolicy
+
 # apps/backend/agent_fleet/core/config.py -> repository root is four levels up.
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BACKEND_ROOT = REPO_ROOT / "apps" / "backend"
@@ -45,7 +47,11 @@ class Settings(BaseSettings):
     claude_path: str | None = None
     claude_detect_timeout_seconds: float = 20.0
     allowed_workspace_roots: str = ""
-    allow_web_tools: bool = False
+    # Web access (WebSearch, WebFetch and the Scrapling scraping tools) is on unless a run turns it off.
+    allow_web_tools: bool = True
+    # Policy for runs that do not choose one. workspace_edit lets agents create files (datasets, code,
+    # documents). Without a workspace_path a run edits only its own folder in data/workspaces.
+    default_permission_policy: PermissionPolicy = PermissionPolicy.WORKSPACE_EDIT
     # Test runners (pytest, npm test) execute project code; add them only for trusted workspaces.
     edit_bash_allowlist: str = "git status,git diff *,git log *"
     keep_api_key_env: bool = False

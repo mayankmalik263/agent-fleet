@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from agent_fleet.core.enums import (
     AgentStatus,
+    ApprovalStatus,
     EventSource,
     PermissionPolicy,
     ProviderName,
@@ -20,7 +21,7 @@ from agent_fleet.core.errors import (
     ValidationFailedError,
 )
 from agent_fleet.database import session_scope
-from agent_fleet.models import Agent, RunEvent, Task
+from agent_fleet.models import Agent, ApprovalRequest, RunEvent, Task
 from agent_fleet.services.agents import AgentService
 from agent_fleet.services.events import EventService
 from agent_fleet.services.messages import MessageService
@@ -46,7 +47,8 @@ def test_dashboard_run_is_queued_with_events(session_factory, workspace_id):
     with session_scope(session_factory) as s:
         run = RunService(s, workspace_id, SRC).snapshot(run_id)["run"]
         assert run.status == RunStatus.QUEUED and run.title == "Build check" and run.started_at is None
-    assert [e.event_type for e in events(session_factory, run_id)] == ["run.created", "run.queued"]
+    # The default policy is workspace edit in the run's own folder: approved without a prompt.
+    assert [e.event_type for e in events(session_factory, run_id)] == ["run.created", "approval.approved", "run.queued"]
 
 
 def test_claude_code_run_starts_running(session_factory, workspace_id):
@@ -65,7 +67,6 @@ def test_claude_code_run_starts_running(session_factory, workspace_id):
         ({"task": "x" * 20_001}, ValidationFailedError),
         ({"orchestrator_model": "gpt-4"}, ValidationFailedError),
         ({"provider": ProviderName.ANTHROPIC_API}, RuntimeUnavailableError),
-        ({"permission_policy": PermissionPolicy.WORKSPACE_EDIT}, ValidationFailedError),  # no confirmation
         ({"workspace_path": "relative/path"}, ValidationFailedError),
         ({"max_concurrent_agents": 0}, ValidationFailedError),
     ],
@@ -73,6 +74,24 @@ def test_claude_code_run_starts_running(session_factory, workspace_id):
 def test_run_creation_validation(session_factory, workspace_id, kwargs, error):
     with pytest.raises(error):
         new_run(session_factory, workspace_id, **kwargs)
+
+
+def test_workspace_edit_needs_confirmation_only_in_the_users_folder(session_factory, workspace_id, tmp_path):
+    own = tmp_path / "workspaces" / "repo"
+    own.mkdir()
+    edit = PermissionPolicy.WORKSPACE_EDIT
+    with pytest.raises(ValidationFailedError, match="confirm"):
+        new_run(session_factory, workspace_id, permission_policy=edit, workspace_path=str(own))
+    confirmed = new_run(
+        session_factory, workspace_id, permission_policy=edit, workspace_path=str(own), confirm_workspace_edit=True
+    )
+    own_folder = new_run(session_factory, workspace_id, permission_policy=edit)
+    read_only = new_run(session_factory, workspace_id, permission_policy=PermissionPolicy.READ_ONLY)
+    with session_scope(session_factory) as s:
+        approvals = {a.run_id: (a.status, a.description) for a in s.scalars(select(ApprovalRequest))}
+    assert approvals[confirmed][0] == ApprovalStatus.APPROVED and str(own) in approvals[confirmed][1]
+    assert approvals[own_folder][0] == ApprovalStatus.APPROVED and "own folder" in approvals[own_folder][1]
+    assert read_only not in approvals
 
 
 def test_workspace_path_cannot_escape_allowed_roots(session_factory, workspace_id, tmp_path):
