@@ -26,7 +26,7 @@ from ..core.time import utcnow
 from ..models import Agent, AgentMessage, ApprovalRequest, Run, RunEvent, Task
 from ..repositories import scoped
 from .events import EventService
-from .workspace_paths import resolve_workspace_path
+from .workspace_paths import resolve_workspace_path, run_folder
 
 MODEL_ALIASES = ("sonnet", "haiku")
 MAX_TITLE = 200
@@ -59,6 +59,7 @@ class NewRun:
     session_id: str | None = None
     web_access: bool | None = None
     retry_of_run_id: str | None = None
+    continued_from_run_id: str | None = None
 
 
 class RunService:
@@ -118,6 +119,7 @@ class RunService:
             max_concurrent_agents=max_agents,
             web_access=settings.allow_web_tools if data.web_access is None else data.web_access,
             retry_of_run_id=data.retry_of_run_id,
+            continued_from_run_id=data.continued_from_run_id,
             session_id=_clean_text(data.session_id, "session_id", 64, required=False),
             started_at=None if runner_managed else now,
             attempt_count=0,
@@ -137,6 +139,7 @@ class RunService:
                 "orchestrator_model": data.orchestrator_model,
                 "web_access": run.web_access,
                 "retry_of_run_id": data.retry_of_run_id,
+                "continued_from_run_id": data.continued_from_run_id,
             },
         )
         if policy == PermissionPolicy.WORKSPACE_EDIT:
@@ -281,6 +284,54 @@ class RunService:
                 retry_of_run_id=old.id,
             )
         )
+
+    def continue_run(self, run_id: str, message: str, web_access: bool | None = None) -> Run:
+        """Queue a new run that answers a follow-up message to a finished run.
+
+        A Claude Code session cannot continue after it ends, so a follow-up is a new run. It works in the
+        same folder (earlier files stay available), keeps the settings, and links back with
+        continued_from_run_id. The runner puts the earlier turns into its prompt (see thread()).
+        """
+        old = scoped.get_run(self.session, self.workspace_id, run_id)
+        if old.status not in RUN_TERMINAL:
+            raise ValidationFailedError("Wait until the run has finished before you send a follow-up")
+        if old.source == RunSource.CLAUDE_CODE:
+            raise ValidationFailedError("Runs started inside Claude Code cannot be continued from Agent Fleet")
+        text = _clean_text(message, "message", MAX_DESCRIPTION)
+        assert text is not None
+        settings = get_settings()
+        folder = run_folder(old.workspace_path, old.id, settings)
+        folder.mkdir(parents=True, exist_ok=True)
+        first_line = text.splitlines()[0] if text.splitlines() else text
+        return self.create(
+            NewRun(
+                task_description=text,
+                title=f"Follow-up: {first_line}"[:MAX_TITLE],
+                source=RunSource.DASHBOARD,
+                provider=old.provider,
+                workspace_path=str(folder),
+                orchestrator_model=old.orchestrator_model,
+                permission_policy=old.permission_policy,
+                max_concurrent_agents=old.max_concurrent_agents,
+                # The same folder as the earlier run: its own folder, or one the user already confirmed.
+                confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
+                web_access=old.web_access if web_access is None else web_access,
+                continued_from_run_id=old.id,
+            )
+        )
+
+    def thread(self, run_id: str, limit: int = 20) -> list[Run]:
+        """The conversation that a run belongs to, oldest run first (the run itself is last)."""
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        chain = [run]
+        seen = {run.id}
+        while chain[0].continued_from_run_id and len(chain) < limit:
+            earlier = self.session.get(Run, chain[0].continued_from_run_id)
+            if earlier is None or earlier.workspace_id != self.workspace_id or earlier.id in seen:
+                break
+            seen.add(earlier.id)
+            chain.insert(0, earlier)
+        return chain
 
     def close_agents(self, run: Run, status: AgentStatus, reason: str) -> None:
         """Agents that never reported an end are closed with a flag that says so (no invented outcome)."""

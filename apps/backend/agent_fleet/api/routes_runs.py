@@ -13,6 +13,7 @@ from ..schemas import (
     EventRead,
     MessageRead,
     Page,
+    RunContinue,
     RunCreate,
     RunFileRead,
     RunListItem,
@@ -55,6 +56,20 @@ def retry_run(run_id: str, body: RunRetry, db: WriteDB, workspace_id: WorkspaceI
     run = RunService(db, workspace_id, EventSource.API).retry(run_id, body.task_id, body.web_access)
     db.commit()
     return run
+
+
+@router.post("/runs/{run_id}/continue", response_model=RunRead, status_code=status.HTTP_201_CREATED)
+def continue_run(run_id: str, body: RunContinue, db: WriteDB, workspace_id: WorkspaceId) -> Run:
+    """Queue a new run that answers a follow-up message to a finished run (a conversation)."""
+    run = RunService(db, workspace_id, EventSource.API).continue_run(run_id, body.message, body.web_access)
+    db.commit()
+    return run
+
+
+@router.get("/runs/{run_id}/thread", response_model=list[RunRead])
+def run_thread(run_id: str, db: DB, workspace_id: WorkspaceId) -> list[Run]:
+    """The conversation of a run, oldest run first. The run itself is the last item."""
+    return RunService(db, workspace_id, EventSource.API).thread(run_id)
 
 
 @router.get("/runs/{run_id}/files", response_model=list[RunFileRead])

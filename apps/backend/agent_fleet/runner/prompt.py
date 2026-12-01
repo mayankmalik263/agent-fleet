@@ -37,7 +37,38 @@ WEB_TEXT = {
 }
 
 
-def build_prompt(run: Run, root_agent_id: str, defs: dict[str, AgentDefinition]) -> str:
+# Earlier turns of a conversation: enough to continue it, without filling the context.
+TURN_ANSWER_CHARS = 6_000
+HISTORY_CHARS = 18_000
+
+
+def conversation_text(earlier: list[Run]) -> str:
+    """The earlier turns of a follow-up conversation, oldest first, newest kept when space runs out."""
+    if not earlier:
+        return ""
+    blocks: list[str] = []
+    used = 0
+    for number, turn in reversed(list(enumerate(earlier, start=1))):
+        answer = (turn.final_summary or turn.error_message or "(no answer)").strip()
+        if len(answer) > TURN_ANSWER_CHARS:
+            answer = answer[:TURN_ANSWER_CHARS] + "\n[... shortened]"
+        block = f"--- Turn {number}\nUSER:\n{turn.task_description.strip()}\n\nYOUR ANSWER:\n{answer}\n"
+        if used + len(block) > HISTORY_CHARS and blocks:
+            blocks.insert(0, "[Older turns left out.]\n")
+            break
+        blocks.insert(0, block)
+        used += len(block)
+    return (
+        "CONVERSATION SO FAR\n"
+        "This run continues a conversation with the user. The TASK below is the user's new message. Answer it in "
+        "the context of the earlier turns. The working directory is the same, so files from earlier turns are "
+        "still there. Do not repeat earlier work unless the user asks.\n\n" + "\n".join(blocks) + "\n"
+    )
+
+
+def build_prompt(
+    run: Run, root_agent_id: str, defs: dict[str, AgentDefinition], earlier: list[Run] | None = None
+) -> str:
     agents = "\n".join(f"   - {d.name} (model {d.model}): {d.description}" for d in defs.values())
     extra = DOWNLOAD_TEXT if run.web_access and run.permission_policy == PermissionPolicy.WORKSPACE_EDIT else ""
     return f"""You are the orchestrator of an Agent Fleet run. Agent Fleet shows this work live in a dashboard.
@@ -82,7 +113,7 @@ HOW TO WORK
    Use fail_run(run_id, error_message) only when no useful result came back at all.
 Do not call create_run. Do not put secrets or hidden reasoning in tool arguments.
 
-TASK TITLE: {run.title}
+{conversation_text(earlier or [])}TASK TITLE: {run.title}
 
 TASK:
 {run.task_description}

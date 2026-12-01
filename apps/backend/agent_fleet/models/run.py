@@ -39,6 +39,9 @@ class Run(Base):
     web_access: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # The run that this run retries (whole run or one task of it).
     retry_of_run_id: Mapped[str | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"), index=True)
+    # The earlier run that this run answers a follow-up question to (a conversation). No foreign key: added
+    # with a plain ADD COLUMN in migration 0003.
+    continued_from_run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     session_id: Mapped[str | None] = mapped_column(String(64), index=True)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

@@ -73,6 +73,11 @@ class RunFileRead(BaseModel):
     modified_at: datetime
 
 
+class RunContinue(BaseModel):
+    message: str = Field(min_length=1, max_length=20_000, description="The user's follow-up message")
+    web_access: bool | None = Field(default=None, description="Default: the value of the earlier run")
+
+
 class RunRetry(BaseModel):
     task_id: str | None = Field(default=None, description="Retry only this task. Omit to retry the whole run.")
     web_access: bool | None = Field(default=None, description="Default: the value of the original run")
@@ -94,6 +99,7 @@ class RunRead(ORM):
     max_concurrent_agents: int
     web_access: bool
     retry_of_run_id: str | None
+    continued_from_run_id: str | None = None
     session_id: str | None
     started_at: datetime | None
     completed_at: datetime | None

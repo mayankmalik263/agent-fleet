@@ -241,7 +241,12 @@ class Runner:
             request = ExecutionRequest(
                 run_id=run.id,
                 workspace_id=self.workspace_id,
-                prompt=build_prompt(run, root_id, defs),
+                prompt=build_prompt(
+                    run,
+                    root_id,
+                    defs,
+                    RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1],
+                ),
                 cwd=cwd,
                 model=run.orchestrator_model,
                 permission_policy=run.permission_policy,
