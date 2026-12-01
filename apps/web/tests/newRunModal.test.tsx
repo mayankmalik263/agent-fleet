@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { NewRunModal } from "@/features/runs/NewRunModal";
@@ -74,6 +74,17 @@ describe("New Run modal", () => {
 
     await waitFor(() => expect(postBody(fetchMock)).not.toBeNull());
     expect(postBody(fetchMock)).toMatchObject({ permission_policy: "workspace_edit", confirm_workspace_edit: true, workspace_path: "D:\\repo" });
+  });
+
+  it("fills the task from a starting point", async () => {
+    const user = userEvent.setup();
+    renderModal({ "GET /api/v1/system/status": makeSystemStatus() });
+    const starters = screen.getByRole("group", { name: "Starting points" });
+    await user.click(within(starters).getByRole("button", { name: "Find a dataset" }));
+    const box = screen.getByLabelText("Task description") as HTMLTextAreaElement;
+    expect(box.value).toMatch(/^Find public datasets for \[your topic\]\./);
+    expect(document.activeElement).toBe(box);
+    expect(box.value.slice(box.selectionStart, box.selectionEnd)).toBe("[your topic]");
   });
 
   it("sends the optional usage limit only when it is switched on", async () => {

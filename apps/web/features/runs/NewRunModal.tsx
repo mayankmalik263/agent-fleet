@@ -1,12 +1,46 @@
 "use client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Gauge, Globe } from "lucide-react";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { queryKeys, useSystemStatus } from "@/hooks/queries";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import type { PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
 import { API_PROVIDER, RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
+
+/** Ready-made task texts for common jobs. The [part in brackets] is selected so the user can type over it. */
+export const STARTERS: { label: string; text: string }[] = [
+  {
+    label: "Find a dataset",
+    text:
+      "Find public datasets for [your topic]. For each dataset give the link, size, format, licence and how to get access " +
+      "(open, login or data use agreement). Download small open files into the run folder.",
+  },
+  {
+    label: "Find GitHub repositories",
+    text:
+      "Find well-maintained GitHub repositories for [what you want to build]. For each one give the link, stars, last " +
+      "update, licence and one line on what it does. Put the best three first.",
+  },
+  {
+    label: "Research a topic",
+    text:
+      "Research [your topic]. Give a short, clear answer first, then the key facts with sources (links). " +
+      "Say what is uncertain.",
+  },
+  {
+    label: "Compare tools",
+    text:
+      "Compare [tool A], [tool B] and [tool C] for [your use case]. Give a table with price, main features, limits and " +
+      "links, then a recommendation.",
+  },
+  {
+    label: "Collect posts from the web",
+    text:
+      "Collect recent public posts and discussions about [your topic] from Reddit, X, YouTube and news sites. " +
+      "Give each with its link, date and a one-line summary, then the main themes.",
+  },
+];
 
 /** The share of the 5-hour Claude limit that the optional usage limit allows. */
 export const USAGE_LIMIT_PCT = 10;
@@ -41,6 +75,16 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const [webAccess, setWebAccess] = useState(true);
   // Optional and off by default: people who need the work done can let a run use as much as it needs.
   const [usageLimit, setUsageLimit] = useState(false);
+  // After a starting point fills the task, focus it and select the [placeholder] so the user can type over it.
+  const selectAfterFill = useRef<[number, number] | null>(null);
+  useEffect(() => {
+    const range = selectAfterFill.current;
+    if (!range) return;
+    selectAfterFill.current = null;
+    const box = document.getElementById(ids.desc) as HTMLTextAreaElement | null;
+    box?.focus();
+    box?.setSelectionRange(range[0], range[1]);
+  }, [description, ids.desc]);
   const queryClient = useQueryClient();
   // Fetch a fresh runtime status each time the modal opens.
   const system = useSystemStatus({ refetchInterval: false });
@@ -90,6 +134,24 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       <Field label="Run title" htmlFor={ids.title} hint="Optional. The first line of the task is used when empty.">
         <input id={ids.title} data-autofocus className="af-input" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
       </Field>
+      <div role="group" aria-label="Starting points" className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[11px] text-fg-3">Start from:</span>
+        {STARTERS.map((s) => (
+          <button
+            key={s.label}
+            type="button"
+            className="af-chip"
+            title={s.text}
+            onClick={() => {
+              const at = s.text.indexOf("[");
+              selectAfterFill.current = at >= 0 ? [at, s.text.indexOf("]", at) + 1] : [s.text.length, s.text.length];
+              setDescription(s.text);
+            }}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
       <Field label="Task description" htmlFor={ids.desc}>
         <textarea
           id={ids.desc}
@@ -99,7 +161,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
           className="af-input resize-y"
           value={description}
           onChange={(e) => setDescription(e.target.value)}
-          placeholder="Describe the goal for the orchestrator."
+          placeholder="Describe the goal for the orchestrator, or pick a starting point above."
         />
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
