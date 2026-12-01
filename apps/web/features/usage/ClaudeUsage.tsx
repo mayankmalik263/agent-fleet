@@ -11,6 +11,7 @@ export function ClaudeUsageCard({ run }: { run: RunRead }) {
     <div className="min-w-[220px] max-w-[340px] flex-1 rounded-md border border-line-soft bg-panel px-3 py-1.5" title={PLAN_USAGE_HELP}>
       <div className="af-label flex items-center gap-1">
         <Gauge aria-hidden size={11} /> Claude usage (this run)
+        {run.usage_limit_pct ? <span className="ml-auto normal-case text-fg-3">limit {run.usage_limit_pct}%</span> : null}
       </div>
       {state.kind === "measured" && main ? (
         <>

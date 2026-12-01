@@ -157,6 +157,22 @@ describe("Final Answer (Panel D)", () => {
     expect(screen.queryByRole("form", { name: "Follow-up" })).toBeNull();
   });
 
+  it("offers a retry without the limit when the usage limit stopped the run", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({ [`POST /api/v1/runs/${RUN_ID}/retry`]: () => ({ status: 201, body: makeRun({ id: "run-free" }) }) });
+    const run = makeRun({
+      status: "failed",
+      source: "dashboard",
+      web_access: true,
+      usage_limit_pct: 10,
+      error_message: "Stopped at your usage limit: this run used about 12% of your 5-hour Claude limit (limit: 10%).",
+    });
+    renderWithClient(<ReportPanel run={run} tasks={[]} agents={agents} runEnded />);
+    await user.click(screen.getByRole("button", { name: "Retry without the limit" }));
+    const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/retry"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ remove_usage_limit: true });
+  });
+
   it("explains a failure and retries with web access", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({ [`POST /api/v1/runs/${RUN_ID}/retry`]: () => ({ status: 201, body: makeRun({ id: "run-retry", status: "queued" }) }) });

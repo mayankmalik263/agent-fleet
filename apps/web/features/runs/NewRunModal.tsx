@@ -1,12 +1,15 @@
 "use client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Globe } from "lucide-react";
+import { AlertTriangle, Gauge, Globe } from "lucide-react";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { queryKeys, useSystemStatus } from "@/hooks/queries";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import type { PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
 import { API_PROVIDER, RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
+
+/** The share of the 5-hour Claude limit that the optional usage limit allows. */
+export const USAGE_LIMIT_PCT = 10;
 
 interface NewRunModalProps {
   open: boolean;
@@ -27,7 +30,7 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
 }
 
 function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
-  const ids = { title: useId(), desc: useId(), provider: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId() };
+  const ids = { title: useId(), desc: useId(), provider: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId(), limit: useId() };
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
@@ -36,6 +39,8 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const [maxAgents, setMaxAgents] = useState(4);
   const [confirmEdit, setConfirmEdit] = useState(false);
   const [webAccess, setWebAccess] = useState(true);
+  // Optional and off by default: people who need the work done can let a run use as much as it needs.
+  const [usageLimit, setUsageLimit] = useState(false);
   const queryClient = useQueryClient();
   // Fetch a fresh runtime status each time the modal opens.
   const system = useSystemStatus({ refetchInterval: false });
@@ -72,6 +77,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       max_concurrent_agents: maxAgents,
       confirm_workspace_edit: ownFolder && confirmEdit,
       web_access: webAccess,
+      usage_limit_pct: usageLimit ? USAGE_LIMIT_PCT : null,
     });
   };
 
@@ -167,6 +173,20 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
           <span className="block text-fg-2">
             Agents search the internet, open web pages and scrape sites that need a browser (social media, JavaScript pages). Local and private network addresses stay blocked.
             {workspacePath.trim() ? " Turn it off for private code: a web request could carry workspace content." : ""}
+          </span>
+        </span>
+      </label>
+
+      <label htmlFor={ids.limit} className="flex items-start gap-2 rounded-md border border-line-soft bg-panel-2/50 px-3 py-2 text-[12px]">
+        <input id={ids.limit} type="checkbox" className="mt-0.5" checked={usageLimit} onChange={(e) => setUsageLimit(e.target.checked)} />
+        <span>
+          <span className="flex items-center gap-1.5 font-medium text-fg">
+            <Gauge aria-hidden size={13} className="text-primary" /> Limit Claude usage ({USAGE_LIMIT_PCT}% of my 5-hour limit)
+          </span>
+          <span className="block text-fg-2">
+            {usageLimit
+              ? `On: the run stops when it has used about ${USAGE_LIMIT_PCT}% of your 5-hour Claude limit. You can retry it without the limit.`
+              : "Off: the run can use as much of your Claude limit as it needs to finish."}
           </span>
         </span>
       </label>

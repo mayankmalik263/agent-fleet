@@ -12,7 +12,7 @@ import { errorMessage } from "@/lib/api";
 import { runStatusTone, taskStatusTone } from "@/lib/colors";
 import { durationMs, formatDateTime, formatDuration, shortId } from "@/lib/format";
 import { buildReportMarkdown, estimatedCost } from "@/lib/report";
-import type { AgentRead, RunRead, TaskRead } from "@/lib/types";
+import type { AgentRead, RunRead, RunRetry, TaskRead } from "@/lib/types";
 import { ClaudeUsageText } from "../usage/ClaudeUsage";
 import { AssistantMessage, EarlierTurns, FollowUpBox, UserMessage } from "./Conversation";
 import { RunFiles } from "./RunFiles";
@@ -70,10 +70,11 @@ function ReportBody({
   onRetry,
   retrying,
   composer = false,
-}: ReportPanelProps & { onRetry: (web?: boolean) => void; retrying: boolean; composer?: boolean }) {
+}: ReportPanelProps & { onRetry: (body?: RunRetry) => void; retrying: boolean; composer?: boolean }) {
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const done = tasks.filter((t) => t.status === "completed").length;
   const webProblem = !run.web_access && /web|internet|search tool|online/i.test(`${run.error_message ?? ""} ${run.final_summary ?? ""}`);
+  const limitStop = !!run.usage_limit_pct && /usage limit/i.test(run.error_message ?? "");
 
   let main;
   if (!runEnded) {
@@ -99,11 +100,16 @@ function ReportBody({
         {run.error_message ? <Markdown text={run.error_message} className="mt-1.5 text-[12px]" /> : null}
         <div className="mt-2.5 flex flex-wrap gap-2">
           {webProblem ? (
-            <button type="button" className="af-btn af-btn-primary" disabled={retrying} onClick={() => onRetry(true)}>
+            <button type="button" className="af-btn af-btn-primary" disabled={retrying} onClick={() => onRetry({ web_access: true })}>
               <Globe aria-hidden size={13} /> Retry with web access
             </button>
           ) : null}
-          <button type="button" className={`af-btn ${webProblem ? "" : "af-btn-primary"}`} disabled={retrying} onClick={() => onRetry()}>
+          {limitStop ? (
+            <button type="button" className="af-btn af-btn-primary" disabled={retrying} onClick={() => onRetry({ remove_usage_limit: true })}>
+              <RotateCcw aria-hidden size={13} /> Retry without the limit
+            </button>
+          ) : null}
+          <button type="button" className={`af-btn ${webProblem || limitStop ? "" : "af-btn-primary"}`} disabled={retrying} onClick={() => onRetry()}>
             <RotateCcw aria-hidden size={13} /> Retry run
           </button>
         </div>
@@ -153,7 +159,7 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
     a.click();
     URL.revokeObjectURL(url);
   };
-  const onRetry = (web?: boolean) => retry.mutate(web === undefined ? {} : { web_access: web });
+  const onRetry = (body: RunRetry = {}) => retry.mutate(body);
 
   const body = <ReportBody run={run} tasks={tasks} agents={agents} runEnded={runEnded} onRetry={onRetry} retrying={retry.isPending} />;
   const mainBody = (

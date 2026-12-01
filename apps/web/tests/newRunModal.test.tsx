@@ -47,6 +47,7 @@ describe("New Run modal", () => {
       max_concurrent_agents: 4,
       confirm_workspace_edit: false,
       web_access: true,
+      usage_limit_pct: null,
     });
   });
 
@@ -73,6 +74,23 @@ describe("New Run modal", () => {
 
     await waitFor(() => expect(postBody(fetchMock)).not.toBeNull());
     expect(postBody(fetchMock)).toMatchObject({ permission_policy: "workspace_edit", confirm_workspace_edit: true, workspace_path: "D:\\repo" });
+  });
+
+  it("sends the optional usage limit only when it is switched on", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderModal({
+      "GET /api/v1/system/status": makeSystemStatus(),
+      "POST /api/v1/runs": () => ({ status: 201, body: makeRun({ id: "limited" }) }),
+    });
+    const limit = screen.getByLabelText(/Limit Claude usage/);
+    expect(limit).not.toBeChecked();
+    expect(screen.getByText(/Off: the run can use as much/)).toBeInTheDocument();
+    await user.click(limit);
+    expect(screen.getByText(/On: the run stops when it has used about 10%/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Task description"), "Find data");
+    await user.click(await screen.findByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(postBody(fetchMock)).not.toBeNull());
+    expect(postBody(fetchMock)).toMatchObject({ usage_limit_pct: 10 });
   });
 
   it("warns when the runtime is not ready but still allows queueing", async () => {

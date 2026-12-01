@@ -78,6 +78,8 @@ export interface RunCreate {
   confirm_workspace_edit: boolean;
   /** WebSearch and WebFetch for the run's agents. */
   web_access?: boolean;
+  /** Stop the run at this percent of the 5-hour Claude limit. null or missing: no limit. */
+  usage_limit_pct?: number | null;
 }
 
 /** A file in the run's working folder (GET /runs/{id}/files). */
@@ -97,6 +99,8 @@ export interface RunRetry {
   task_id?: string | null;
   /** Default: the value of the original run. */
   web_access?: boolean | null;
+  /** Retry without the original run's usage limit. */
+  remove_usage_limit?: boolean;
 }
 
 export interface RunRead {
@@ -117,6 +121,8 @@ export interface RunRead {
   retry_of_run_id: string | null;
   /** The earlier run that this run answers a follow-up to. */
   continued_from_run_id?: string | null;
+  /** Stop at this percent of the 5-hour Claude limit. null: no limit. */
+  usage_limit_pct?: number | null;
   session_id: string | null;
   started_at: string | null;
   completed_at: string | null;
