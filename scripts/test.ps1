@@ -10,13 +10,15 @@ function Invoke-Step($name, [scriptblock]$command) {
     if ($LASTEXITCODE -ne 0) { $script:failed += $name; Write-Host "FAILED: $name" -ForegroundColor Red }
 }
 
-Invoke-Step "backend lint" { uv run --directory apps/backend ruff check agent_fleet tests }
+Invoke-Step "backend lint" { uv run --directory apps/backend ruff check . }
+Invoke-Step "backend format" { uv run --directory apps/backend ruff format --check . }
 Invoke-Step "backend types" { uv run --directory apps/backend mypy }
 Invoke-Step "backend tests" { uv run --directory apps/backend pytest }
 Invoke-Step "web lint" { pnpm --filter @agent-fleet/web lint }
 Invoke-Step "web types" { pnpm --filter @agent-fleet/web typecheck }
 Invoke-Step "web tests" { pnpm --filter @agent-fleet/web test }
 Invoke-Step "web build" { pnpm --filter @agent-fleet/web build }
+Invoke-Step "web browser tests" { pnpm --filter @agent-fleet/web test:e2e }
 
 if ($failed.Count -gt 0) {
     Write-Host ("Failed steps: " + ($failed -join ", ")) -ForegroundColor Red

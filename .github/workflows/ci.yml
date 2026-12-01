@@ -1,0 +1,78 @@
+# Checks on every push and pull request: the same steps as scripts/test.ps1, plus the browser tests.
+# No Claude login is needed: backend tests use a fake Claude Code CLI, browser tests answer the API with test data.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        working-directory: apps/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python and packages
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run --frozen ruff check .
+      - name: Format
+        run: uv run --frozen ruff format --check .
+      - name: Types
+        run: uv run --frozen mypy
+      - name: Tests
+        run: uv run --frozen pytest -q
+
+  web:
+    name: Dashboard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install packages
+        run: pnpm install --frozen-lockfile
+      - name: Lint
+        run: pnpm --filter @agent-fleet/web lint
+      - name: Types
+        run: pnpm --filter @agent-fleet/web typecheck
+      - name: Unit tests
+        run: pnpm --filter @agent-fleet/web test
+      - name: Production build
+        run: pnpm --filter @agent-fleet/web build
+      - name: Install Chromium for the browser tests
+        working-directory: apps/web
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Browser tests
+        run: pnpm --filter @agent-fleet/web test:e2e
+        env:
+          CI: "true"
+      - name: Keep the browser test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
