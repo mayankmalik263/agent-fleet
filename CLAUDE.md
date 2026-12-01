@@ -185,7 +185,9 @@ When the user asks you to run or record an orchestration:
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).
-- The first GitHub Actions run (after the 2026-12-01 push) must be checked; Windows/Ubuntu differences are possible.
+- CI run 46707492399 (2026-12-01) passed: backend Ubuntu + Windows, dashboard with browser tests. GitHub warns
+  that actions/checkout@v4, setup-node@v4, setup-uv@v6 and pnpm/action-setup@v4 run on deprecated Node.js 20;
+  move them to newer major versions.
 - The Scrapling guard and `download_file` check the URLs an agent gives (DNS is checked, then fetched again,
   so DNS rebinding is not fully covered). A browser session page can still load local addresses with JavaScript.
 - Shell commands stay limited (Bash allowlist: git status/diff/log). Runs cannot run Python on downloaded data;
