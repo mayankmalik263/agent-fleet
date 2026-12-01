@@ -35,6 +35,7 @@ When the user asks you to run or record an orchestration:
   - `apps/backend/agent_fleet/` — `core/` (config, enums, errors, state machine, redaction), `models/` (ORM),
     `database/` (engine, migrations runner), `repositories/` (workspace-scoped lookups), `services/`
     (runs, agents, tasks, messages, events, queue, hooks), `api/` (REST + SSE), `mcp/` (stdio MCP server),
+    `scraping/` (Scrapling MCP server with the public-URL guard),
     `runner/` (worker, stream parser, event mapper, prompt, policy, process), `providers/` (interfaces,
     Claude Code detection and runtime, Anthropic API design stub), `integrations/` (Graphify, hook relay).
   - `apps/backend/migrations/` — Alembic. `apps/backend/tests/` — pytest (fake Claude CLI in `tests/fixtures`).
@@ -50,8 +51,15 @@ When the user asks you to run or record an orchestration:
     starts. Claude Code runs as `claude -p --output-format stream-json --verbose --model <alias>
     --mcp-config <run file> --strict-mcp-config --agents <run file> --permission-prompts none
     --setting-sources user` plus policy flags. Prompt goes on stdin. API keys are removed from the child env.
-  - Read-only policy: `--tools Read,Grep,Glob,Agent` (+ `WebSearch,WebFetch` when the run has `web_access`), `dontAsk`. Workspace edit: `acceptEdits`, Bash allowlist,
-    destructive commands denied, needs dashboard confirmation. Never `bypassPermissions`.
+  - Default policy is `workspace_edit` (`AGENT_FLEET_DEFAULT_PERMISSION_POLICY`): `acceptEdits`, Bash allowlist,
+    destructive commands denied. Without a workspace path the run edits only its own folder
+    `data/workspaces/<run id>` (auto-approved, event `approval.approved`); a user folder needs
+    `confirm_workspace_edit`. Read-only: `--tools Read,Grep,Glob,Agent`, `dontAsk`. Never `bypassPermissions`.
+  - Web access is on by default (`AGENT_FLEET_ALLOW_WEB_TOOLS=true`, also in the local `.env`). It adds
+    `WebSearch,WebFetch` and a second run MCP server `scrapling` (`python -I -m agent_fleet.scraping`): Scrapling
+    0.5.2's own MCP server (17 tools, `mcp__scrapling__*`) used as a package, not copied. `GuardedScraplingServer`
+    wraps the URL tools and refuses localhost, private networks, non-http schemes and `cdp_url`; tool schemas stay
+    identical (`functools.wraps`). Chromium for the stealth browser comes from `scrapling install` (setup script).
   - Agent hierarchy comes from `parent_tool_use_id` of the Agent tool, linked to MCP-registered agents by the
     `AGENT_FLEET_AGENT_ID` marker. Thinking blocks are never stored.
   - The runner's Claude session gets `AGENT_FLEET_RUN_ID`: its MCP tools are confined to that run.
@@ -62,15 +70,55 @@ When the user asks you to run or record an orchestration:
     `retry_of_run_id`. `POST /runs/{id}/retry` (optional `task_id`) queues a new run; a session cannot resume.
   - The runner sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`: subagents run in the foreground, so the
     orchestrator gets their results and the dashboard sees their real end.
-  - The prompt asks for `final_summary` as a full Markdown report (summary, findings, sources, gaps).
+  - The prompt asks the orchestrator to deliver the thing the user wants (datasets, links, repos, files), not a
+    report about it, and to write `final_summary` as a chat reply (answer first, inline source links, short note
+    on gaps). The researcher returns `resources` (name, url, details, access) and checks every link.
+  - Claude usage per run: the mapper reads Claude Code's `rate_limit_event` (`unifiedWindows.five_hour` /
+    `seven_day` `utilization`, 0..1, whole percents) into `run.usage_json.plan_usage`
+    (`runner/plan_usage.py`): first value = start, latest value, `used` = difference (+ carry-over when a
+    window resets). No event per update. The dashboard shows it in plain words ("about 3% of your 5-hour
+    limit") in the header card, Panel D and the Runs list (`apps/web/lib/planUsage.ts`,
+    `features/usage/ClaudeUsage.tsx`). Other Claude use at the same time is counted too (said in the UI).
+    The UI shows only the run's own share: no "used now" level and no reset times (the user saw wrong
+    reset days and prefers Claude's own Settings > Usage for those). The backend still stores them.
   - Migrations on SQLite run with `PRAGMA foreign_keys=OFF` (set in `migrations/env.py`): a batch table
     rebuild with checks on cascade-deletes child rows. `foreign_key_check` runs before commit.
-  - Dashboard: Panel B has "Story" (default, plain sentences) and "Lanes" views; Panel D "Final Report".
-- **Checks:** backend ruff, mypy, 84 pytest tests (83 pass, 1 opt-in real test skipped); web lint,
-  typecheck, 60 Vitest tests, production build. Real Claude Code runs: three on 2026-11-24/25, plus the
-  web-research retry `ef58a8db` on 2026-11-25.
+  - Dashboard: Panel B has "Story" (default, plain sentences) and "Lanes" views; Panel D "Final Answer" is a chat
+    view (request bubble, answer, folded agents' work). New Run defaults: workspace edit, web access on.
+- **Checks:** backend ruff (1 old import-order finding in migration `0001`), mypy, 110 pytest tests (109 pass,
+  1 opt-in real test skipped); web lint, typecheck, 64 Vitest tests, production build. Real Claude Code runs:
+  three on 2026-11-24/25, the web-research retry `ef58a8db` on 2026-11-25, and on 2026-12-01 a one-prompt Haiku
+  check that called `mcp__scrapling__make_request` (example.com worked, 127.0.0.1 was blocked), and the real
+  retest `e199c8ad` of the friend's dataset task (completed in 4 min, about $0.56, 13 datasets + 6 repos,
+  all 15 checked links return HTTP 200).
 
 ## Change log
+
+- 2026-12-01 — Removed the "used now" bars and reset times from the Claude usage card. Why: the shown reset
+  days and times did not match the user's account, and the user asked to show only the run's share.
+  Files: `apps/web/features/usage/ClaudeUsage.tsx`, `apps/web/lib/planUsage.ts`, `apps/web/tests/planUsage.test.tsx`.
+
+- 2026-12-01 — Added a plain-language Claude usage counter per run (share of the 5-hour and weekly plan
+  limits), because tokens mean nothing to non-technical users. Backend: `runner/plan_usage.py` (new),
+  `runner/event_mapper.py`, fake CLI scenario `plan_usage`, `tests/test_plan_usage.py`. Dashboard:
+  `lib/planUsage.ts`, `features/usage/ClaudeUsage.tsx` (new), header card, Panel D line, Runs column
+  "Claude usage" (tokens folded under "Technical details"), `tests/planUsage.test.tsx`. Checked with real
+  run `e34c3fe5` ("less than 1%"). Runs before this change show "Not recorded".
+
+- 2026-12-01 — Real retest run `e199c8ad` of the friend's dataset task with the new defaults (workspace edit,
+  web on). Result: a chat-style answer with direct dataset links (TCIA, Hugging Face, AWS, Synapse), access
+  rules and code repos, instead of paper links. Tools: 35 WebFetch, 19 `mcp__scrapling__make_request`
+  (2 failed: TLS error; a 7.6 GB file fetch timed out), 14 WebSearch. No code change. Files: CLAUDE.md.
+
+- 2026-12-01 — A friend's "Dataset" run (`0908af31`, brain tumor segmentation) gave a report with paper links, not
+  dataset download pages: runs were read-only, and BraTS/Synapse pages did not load. Changes: web access and
+  workspace edit are now the defaults (`core/config.py`, `schemas/models.py`, `services/runs.py`, `.env`,
+  `.env.example`, New Run form); Scrapling integrated as a run MCP server (`agent_fleet/scraping/`,
+  `runner/worker.py`, `runner/policy.py`, `pyproject.toml` + `uv.lock`, `scripts/setup.ps1`); the prompt and the
+  researcher/executor agents now ask for real deliverables and a chat-style answer (`runner/prompt.py`,
+  `.claude/agents/`); Panel D is a chat view (`apps/web/features/report/ReportPanel.tsx`). Tests:
+  `tests/test_scraping.py` (new), updated API/service/runner/research tests and web tests. Docs: README,
+  AGENTS.md, docs/DESIGN.md, DEVELOPMENT.md, SECURITY.md. Not committed yet.
 
 - 2026-11-25 — Fixed the failed "MCP research papers" run (`3803a288`). Causes: no web tools; Claude Code
   started subagents in the background, so their "Async agent launched" result closed them too early.
@@ -99,6 +147,18 @@ When the user asks you to run or record an orchestration:
 - 2026-11-19 — Milestone 1: single MCP server with `runs` / `run_events` in SQLite (now in `legacy/`).
 
 ## Open items
+
+- Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
+- Run subagents include every agent from the user's plugins (`--setting-sources user`), not only the 4
+  Agent Fleet agents (seen in run `e199c8ad` session_started payload). Consider limiting this.
+- Agents never escalate to `mcp__scrapling__browser_fetch_once`: Synapse (JavaScript) and figshare (403)
+  pages stayed unread in run `e199c8ad`. The researcher prompt should say: on an empty page, 403 or
+  "enable JavaScript", retry with `browser_fetch_once`; never fetch large files with `make_request`.
+- The Scrapling guard checks the URL an agent gives. A page that a browser session opens can still redirect
+  or load local addresses with JavaScript; Scrapling's "safe" redirect mode covers HTTP redirects only.
+- Agents cannot download large dataset files: `curl`/`wget` stay denied and Python is not in the Bash
+  allowlist. They give checked links and access steps instead; `scrapling` HTTP fetches can save small files.
+- `D:\Orchestrator\.claude\launch.json` starts the API and dashboard for the app's browser pane (session folder).
 
 - `next dev` listens on all network interfaces (it prints a Network URL). The API stays on 127.0.0.1.
 - Retry starts a new run; it cannot reuse the results of tasks that already succeeded.

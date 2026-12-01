@@ -22,7 +22,7 @@ follows the text description of the "Multi-Agent Fleet" console.
 | Left column (≈50%) | Panel A: Agent Network | `features/network/AgentNetworkPanel.tsx` |
 | Right column, top | Panel B: Cross-Agent Collaboration timeline | `features/timeline/TimelinePanel.tsx` |
 | Right column, bottom | Panel C: Teamwork Tasks | `features/tasks/TasksPanel.tsx` |
-| Full width, below | Panel D: Final Report | `features/report/ReportPanel.tsx` |
+| Full width, below | Panel D: Final Answer | `features/report/ReportPanel.tsx` |
 
 The stat tiles are Total agents, Running agents (status `running` or `reviewing`), Work items (tasks)
 and Messages. They describe the selected run. The run comes from `?run=<id>` or is the latest run.
@@ -83,13 +83,16 @@ Panel B has two views. **Story** is the default, because the lane chart was hard
   the user is at the bottom. Rows of other agents dim when an agent is selected.
 - Lanes: the time chart below.
 
-## 5a. Panel D: Final Report
+## 5a. Panel D: Final Answer
 
-`features/report/ReportPanel.tsx` shows `run.final_summary` as Markdown (`components/ui/Markdown.tsx`:
-React elements only, no raw HTML, links only for http, https and mailto). A failed run shows the error
-and **Retry run**; when the error is about missing web access and the run had none, it also shows
-**Retry with web access**. Every task result is listed below. Copy and download give one Markdown file
-(`lib/report.ts`). A retry is always a new run (`POST /runs/{id}/retry`), linked by `retry_of_run_id`.
+`features/report/ReportPanel.tsx` shows the run like a Claude chat. The task description is the user's
+message (right). `run.final_summary` is the orchestrator's reply (left), rendered as Markdown
+(`components/ui/Markdown.tsx`: React elements only, no raw HTML, links only for http, https and mailto).
+The prompt asks for a chat reply with the deliverables first, not a report template. A failed run shows
+the error and **Retry run**; when the error is about missing web access and the run had none, it also shows
+**Retry with web access**. The task results are folded under "Show the agents' work". Copy gives the
+answer; download gives one Markdown file with the task results (`lib/report.ts`). A retry is always a new
+run (`POST /runs/{id}/retry`), linked by `retry_of_run_id`.
 
 ## 5b. Lanes timeline
 

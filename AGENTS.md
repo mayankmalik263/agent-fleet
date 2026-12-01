@@ -6,10 +6,10 @@ The local runner passes the same definitions to each run with `claude --agents <
 
 | Agent | File | Model alias | Purpose | Can edit files |
 |---|---|---|---|---|
-| Orchestrator | (main session) | `sonnet` (selectable: `haiku`) | Plans, delegates, monitors, consolidates, publishes the final summary | Only in "Workspace edit" runs |
-| Researcher | `.claude/agents/researcher.md` | `haiku` | Gathers evidence and returns sourced findings with uncertainty | No |
+| Orchestrator | (main session) | `sonnet` (selectable: `haiku`) | Plans, delegates, monitors, consolidates, writes the final chat answer | In "Workspace edit" runs (the default) |
+| Researcher | `.claude/agents/researcher.md` | `haiku` | Finds concrete resources (datasets, links, repositories) and sourced facts on the web, with Scrapling for hard pages | No |
 | Analyst | `.claude/agents/analyst.md` | `haiku` | Extracts key data, patterns and contradictions | No |
-| Executor | `.claude/agents/executor.md` | `sonnet` | Produces deliverables, reports changed files and test results | Only in "Workspace edit" runs |
+| Executor | `.claude/agents/executor.md` | `sonnet` | Produces deliverables, reports changed files and test results | In "Workspace edit" runs (the default) |
 | Quality Reviewer | `.claude/agents/reviewer.md` | `sonnet` | Reviews results, returns a verdict and issues | No |
 
 ## Rules for every agent

@@ -4,8 +4,9 @@
 
 - **What it is:** the dark monitoring console for Agent Fleet (package `@agent-fleet/web`).
   Home page `/` is the "Multi-Agent Fleet" dashboard: Agent Network (React Flow), Cross-Agent
-  Collaboration (Story view by default, Lanes view), Teamwork Tasks (Retry task), Final Report (Panel D:
-  Markdown, copy, download, Retry run), Agent Inspector drawer and New Run modal (web access toggle).
+  Collaboration (Story view by default, Lanes view), Teamwork Tasks (Retry task), Final Answer (Panel D:
+  chat view with the request bubble, the Markdown answer and the folded agents' work; copy answer, download,
+  Retry run), Agent Inspector drawer and New Run modal (defaults: workspace edit, web access on).
 - **Stack:** Next.js 16.4.6 (App Router, Turbopack), React 19.3.1, TypeScript 6.0.3 (strict),
   Tailwind CSS 4.3.5, `@xyflow/react` 13.0.3, TanStack React Query 5.108.4, lucide-react 1.78.0.
   Tests: Vitest 5.1.1 + Testing Library + jsdom 31. ESLint 10 with `eslint-config-next` 16.4.6.
@@ -31,6 +32,18 @@
   - Our CSS loads before React Flow CSS so the `@layer` order puts `xyflow` above Tailwind base.
 
 ## Change log
+
+- 2026-12-01 — Claude usage card shows only the run's share; the limit bars and reset times were removed
+  (they did not match the user's account). Checks: lint, typecheck, 64 tests.
+- 2026-12-01 — Claude usage counter: `lib/planUsage.ts`, `features/usage/ClaudeUsage.tsx` (header card,
+  Panel D line, Runs column; tokens moved under "Technical details"). Panel B milestone text now points to
+  "Final Answer". Tests: `tests/planUsage.test.tsx`.
+
+- 2026-12-01 — Panel D became a chat view ("Final Answer": request bubble, answer like a Claude chat reply,
+  "Show the agents' work" folded; copy gives the answer). New Run defaults to workspace edit and web access;
+  confirmation only when a workspace path is given. Files: `features/report/ReportPanel.tsx`,
+  `features/runs/NewRunModal.tsx`, `tests/report.test.tsx`, `tests/newRunModal.test.tsx`. Why: the user wants
+  results as in Claude chat and no read-only default. Checks: lint, typecheck, 60 tests, build.
 
 - 2026-11-25 — Added Panel D Final Report (`features/report/`, `lib/report.ts`), the safe Markdown renderer
   (`components/ui/Markdown.tsx`), the Story view of Panel B (`lib/activity.ts`, `ActivityFeed.tsx`),

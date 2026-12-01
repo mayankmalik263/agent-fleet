@@ -84,7 +84,7 @@ subscription you need **no Anthropic API key**.
 | 📋 | **Task board** | Delegated tasks with status filters, real progress, results and errors. |
 | 🔌 | **MCP server** | 13 tools over stdio. Claude Code registers agents, creates tasks, sends messages and submits results. |
 | 🏃 | **Local runner** | Claims queued runs safely, starts `claude -p`, streams `stream-json`, handles timeouts, cancellation and crashes. |
-| 🛡️ | **Safe by default** | Read-only runs, explicit confirmation for edits, no permission bypass, workspace path checks, secret redaction. |
+| 🛡️ | **Safe defaults** | Edits only in the run's own folder unless you confirm another folder, no permission bypass, workspace path checks, local addresses blocked for scraping, secret redaction. |
 | 🔍 | **Honest metrics** | No fabricated counts or progress. Costs are labelled as client-side estimates, never as charges. |
 | 🧩 | **Extensible** | Provider interfaces for future bring-your-own-key APIs. Optional Graphify code-graph integration. |
 
@@ -299,8 +299,13 @@ session id, so Claude Code's own subagent lifecycle events can attach to the run
 
 | Policy | Built-in tools | Mode | Shell commands | How to enable |
 |---|---|---|---|---|
-| **Read-only** (default) | Read, Grep, Glob, Agent | `dontAsk` (anything else is denied, never prompted) | none | default |
-| **Workspace edit** | + Edit, Write, Bash | `acceptEdits` | explicit allowlist; destructive commands denied | dashboard warning + confirmation + workspace path |
+| **Workspace edit** (default) | Read, Grep, Glob, Agent, Edit, Write, Bash | `acceptEdits` | explicit allowlist; destructive commands denied | default. Without a workspace path the run edits only its own new folder in `data/workspaces`. A folder that you name needs a confirmation. |
+| **Read-only** | Read, Grep, Glob, Agent | `dontAsk` (anything else is denied, never prompted) | none | choose it in New Run, or set `AGENT_FLEET_DEFAULT_PERMISSION_POLICY=read_only` |
+
+**Web access** (on by default) adds WebSearch, WebFetch and the [Scrapling](https://github.com/D4Vinci/Scrapling)
+MCP tools (`mcp__scrapling__*`): HTTP fetches with browser impersonation and a stealth browser for JavaScript
+pages, social media and bot protection. The runner starts Scrapling's MCP server through
+`agent_fleet.scraping`, which refuses URLs on this computer or a private network.
 
 Unattended runs use `--permission-prompts none`, so a run never waits for an approval nobody can give.
 Agent Fleet never uses `--dangerously-skip-permissions` or `bypassPermissions`. Denied tool calls appear in the
@@ -327,7 +332,7 @@ timeline as `tool.failed` events.
 | **Panel A — Agent Network** | A hierarchy graph. Each node shows initials, name, model, status, tokens (or "Not available"), a live duration, completed tasks and tool calls. Zoom, pan, fit, search and focus. Select a node to highlight its relations; click it to open the **Agent Inspector**. |
 | **Panel B — Cross-Agent Collaboration** | **Story** view (default): what each agent did, in plain sentences and time order, with a run summary and filters (Conversation, Tool work, Progress, Problems). **Lanes** view: a timeline with one lane per agent, markers, arrows, zoom and filters. |
 | **Panel C — Teamwork Tasks** | Expandable task cards with filters (All, In progress, Pending, In review, Done, Failed) and search. A failed task of a finished run has **Retry task**. |
-| **Panel D — Final Report** | The orchestrator's final report as Markdown, every task result, copy and download (`.md`), a large view, and **Retry run** / **Retry with web access** when a run failed. |
+| **Panel D — Final Answer** | A chat view: your request, then the orchestrator's answer as Markdown, like a Claude chat reply. The agents' task results are folded below. Copy (the answer), download (`.md` with the task results), a large view, and **Retry run** / **Retry with web access** when a run failed. |
 | **Other pages** | Runs, Agent Network, Tasks, Messages, Agents, Providers (Claude Code, runner and Graphify status) and Settings. |
 
 Below 1024 px wide, a **Network / Timeline / Tasks / Report** switcher replaces the two columns. See
@@ -438,7 +443,8 @@ All settings are environment variables with the `AGENT_FLEET_` prefix, read from
 | `AGENT_FLEET_RUN_TIMEOUT_SECONDS` | `1800` | Hard limit per run |
 | `AGENT_FLEET_RUNNER_MAX_CONCURRENT_RUNS` | `1` | Runs one runner executes at the same time |
 | `AGENT_FLEET_EDIT_BASH_ALLOWLIST` | `git status,git diff *,git log *` | Shell commands allowed in *Workspace edit* runs |
-| `AGENT_FLEET_ALLOW_WEB_TOOLS` | `false` | Default web access (WebSearch, WebFetch) for API runs without `web_access`. The New Run form sets it per run |
+| `AGENT_FLEET_ALLOW_WEB_TOOLS` | `true` | Default web access (WebSearch, WebFetch, Scrapling tools) for API runs without `web_access`. The New Run form sets it per run |
+| `AGENT_FLEET_DEFAULT_PERMISSION_POLICY` | `workspace_edit` | Policy for runs that do not choose one (`workspace_edit` or `read_only`) |
 | `AGENT_FLEET_CLAUDE_PATH` | *(auto-detect)* | Path to the `claude` executable |
 
 The full list with comments is in [`.env.example`](.env.example) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
@@ -572,7 +578,8 @@ Agent Fleet is released under the [MIT License](LICENSE).
 Built with [Claude Code](https://code.claude.com), the [Model Context Protocol](https://modelcontextprotocol.io)
 Python SDK, [FastAPI](https://fastapi.tiangolo.com), [SQLAlchemy](https://www.sqlalchemy.org),
 [Next.js](https://nextjs.org), [React Flow](https://reactflow.dev), [TanStack Query](https://tanstack.com/query),
-[Tailwind CSS](https://tailwindcss.com) and [Lucide](https://lucide.dev). Optional code intelligence by
+[Tailwind CSS](https://tailwindcss.com) and [Lucide](https://lucide.dev). Web scraping by
+[Scrapling](https://github.com/D4Vinci/Scrapling) (BSD-3-Clause, used as a package). Optional code intelligence by
 [Graphify](https://github.com/Graphify-Labs/graphify).
 
 > Agent Fleet is an independent project. It is not affiliated with or endorsed by Anthropic. It uses your own Claude
