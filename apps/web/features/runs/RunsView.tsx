@@ -12,9 +12,10 @@ import { SearchInput } from "@/components/ui/SearchInput";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { queryKeys, useRuns } from "@/hooks/queries";
 import { runStatusTone } from "@/lib/colors";
-import { durationMs, formatDateTime, formatDuration, NOT_AVAILABLE, providerLabel, sourceLabel } from "@/lib/format";
+import { durationMs, formatDateTime, formatDuration, providerLabel, sourceLabel } from "@/lib/format";
 import type { RunStatus } from "@/lib/types";
 import { usageLines } from "@/lib/usage";
+import { ClaudeUsageText } from "../usage/ClaudeUsage";
 import { NewRunModal } from "./NewRunModal";
 
 const PAGE_SIZE = 25;
@@ -106,7 +107,7 @@ export function RunsView() {
                     <th className="px-3 py-2 font-semibold">Tasks</th>
                     <th className="px-3 py-2 font-semibold">Started</th>
                     <th className="px-3 py-2 font-semibold">Duration</th>
-                    <th className="px-3 py-2 font-semibold">Usage</th>
+                    <th className="px-3 py-2 font-semibold">Claude usage</th>
                     <th className="px-3 py-2 font-semibold">
                       <span className="sr-only">Actions</span>
                     </th>
@@ -136,17 +137,21 @@ export function RunsView() {
                           {ended || !r.started_at ? formatDuration(durationMs(r.started_at, r.completed_at)) : "In progress"}
                         </td>
                         <td className="px-3 py-1.5 text-fg-2">
+                          <div className="text-fg">
+                            <ClaudeUsageText run={r} short />
+                          </div>
                           {usage.length ? (
-                            <ul>
-                              {usage.slice(0, 4).map((u) => (
-                                <li key={u.label}>
-                                  {u.label}: <span className="text-fg">{u.value}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            NOT_AVAILABLE
-                          )}
+                            <details className="mt-0.5">
+                              <summary className="cursor-pointer text-[11px] text-fg-3">Technical details</summary>
+                              <ul>
+                                {usage.slice(0, 4).map((u) => (
+                                  <li key={u.label}>
+                                    {u.label}: <span className="text-fg">{u.value}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          ) : null}
                         </td>
                         <td className="px-3 py-1.5">
                           <Link href={`/?run=${r.id}`} className="af-btn" aria-label={`Open run ${r.title}`}>

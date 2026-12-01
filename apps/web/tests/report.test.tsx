@@ -93,14 +93,24 @@ describe("Markdown renderer", () => {
   });
 });
 
-describe("Final Report (Panel D)", () => {
-  it("renders the final summary as a report", () => {
-    const run = makeRun({ status: "completed", final_summary: "# MCP papers\n\n## Summary\nThree papers found.", completed_at: "2026-11-24T20:01:00Z" });
+describe("Final Answer (Panel D)", () => {
+  it("shows the request and the answer like a chat, with the agents' work folded", () => {
+    const run = makeRun({
+      status: "completed",
+      task_description: "Find a chest X-ray dataset",
+      final_summary: "Here are two datasets.\n\n| Dataset | Link |\n|---|---|\n| CheXpert | [site](https://stanfordmlgroup.github.io/competitions/chexpert/) |",
+      completed_at: "2026-11-24T20:01:00Z",
+    });
     renderWithClient(<ReportPanel run={run} tasks={tasks} agents={agents} runEnded />);
-    expect(screen.getByRole("heading", { name: "Final Report" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "MCP papers" })).toBeInTheDocument();
-    expect(screen.getByText("Three papers found.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Task results")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Final Answer" })).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Your request")).getByText("Find a chest X-ray dataset")).toBeInTheDocument();
+    const answer = screen.getByLabelText("Answer");
+    expect(within(answer).getByText("Here are two datasets.")).toBeInTheDocument();
+    expect(within(answer).getByRole("link", { name: "site" })).toHaveAttribute("href", "https://stanfordmlgroup.github.io/competitions/chexpert/");
+    const work = screen.getByLabelText("Task results");
+    expect(work.tagName).toBe("DETAILS");
+    expect(work).not.toHaveAttribute("open");
+    expect(within(work).getByText(`Show the agents' work (${tasks.length} tasks)`)).toBeInTheDocument();
   });
 
   it("explains a failure and retries with web access", async () => {
@@ -108,7 +118,7 @@ describe("Final Report (Panel D)", () => {
     const fetchMock = mockFetch({ [`POST /api/v1/runs/${RUN_ID}/retry`]: () => ({ status: 201, body: makeRun({ id: "run-retry", status: "queued" }) }) });
     const run = makeRun({ status: "failed", source: "dashboard", error_message: "No papers found. The researchers had no web search tool." });
     renderWithClient(<ReportPanel run={run} tasks={tasks} agents={agents} runEnded />);
-    expect(screen.getByText("The run failed. No final report was written.")).toBeInTheDocument();
+    expect(screen.getByText("The run failed. No answer was written.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry with web access" }));
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/retry"));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ web_access: true });

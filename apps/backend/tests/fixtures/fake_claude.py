@@ -247,6 +247,31 @@ async def main() -> None:
         tool_result("toolu_bg", "Async agent launched successfully.\nagentId: a1 (internal ID)")
         assistant([{"type": "text", "text": "Working."}], parent="toolu_bg")
         result(f"tools={tools};disable_background={background}")
+    elif SCENARIO == "plan_usage":
+        # Plan usage as real Claude Code reports it. The 5-hour window resets in the middle of the run.
+        def rate(five: float, five_reset: int, week: float) -> None:
+            emit(
+                {
+                    "type": "rate_limit_event",
+                    "rate_limit_info": {
+                        "status": "allowed",
+                        "rateLimitType": "five_hour",
+                        "unifiedWindows": {
+                            "five_hour": {"utilization": five, "resetsAt": five_reset, "status": "allowed"},
+                            "seven_day": {"utilization": week, "resetsAt": 1_900_000_000, "status": "allowed"},
+                        },
+                    },
+                    "uuid": str(uuid.uuid4()),
+                    "session_id": SESSION,
+                }
+            )
+
+        init()
+        rate(0.40, 1_800_000_000, 0.10)
+        assistant([{"type": "text", "text": "Working."}])
+        rate(0.45, 1_800_000_000, 0.11)
+        rate(0.02, 1_800_018_000, 0.12)  # new 5-hour window
+        result("Done.")
     elif SCENARIO == "crash":
         init()
         sys.stderr.write("fatal: something broke\n")

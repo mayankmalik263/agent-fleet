@@ -183,7 +183,7 @@ export function buildActivity(
         push(event, { kind: "milestone", group: "progress", tone: "info", targetId: null, text: event.message, detail: null, agentId: null });
         break;
       case "run.completed":
-        push(event, { kind: "milestone", group: "progress", tone: "success", targetId: null, text: "Run completed. The final report is in Panel D.", detail: null, agentId: null });
+        push(event, { kind: "milestone", group: "progress", tone: "success", targetId: null, text: "Run completed. The answer is in Panel D (Final Answer).", detail: null, agentId: null });
         break;
       case "run.failed":
         push(event, {

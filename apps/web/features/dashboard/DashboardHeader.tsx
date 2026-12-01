@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { runStatusTone } from "@/lib/colors";
 import type { RunRead } from "@/lib/types";
+import { ClaudeUsageCard } from "../usage/ClaudeUsage";
 
 export interface HeaderStats {
   totalAgents: number;
@@ -53,6 +54,7 @@ export function DashboardHeader({ stats, run, runSelector, connection, onNewRun 
           {connection}
         </div>
         <div className="flex flex-wrap gap-2" aria-label="Run statistics" role="group">
+          {run ? <ClaudeUsageCard run={run} /> : null}
           <Stat label="Total agents" value={stats?.totalAgents ?? null} />
           <Stat label="Running agents" value={stats?.runningAgents ?? null} />
           <Stat label="Work items" value={stats?.totalTasks ?? null} />

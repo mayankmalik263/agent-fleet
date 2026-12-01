@@ -9,6 +9,7 @@ What is recorded (public, structured data only):
 - user tool_result       -> tool.completed / tool.failed; for a delegation the subagent is completed / failed
                            and its final answer becomes a result message. "Async agent launched" (a background
                            subagent) is not an end: the agent keeps running until it reports or the run ends.
+- rate_limit_event       -> run.usage_json["plan_usage"]: the run's share of the Claude plan limit
 - result                 -> execution.usage_reported (cost is a client-side estimate), permission denials
 Thinking blocks are never read or stored. Unknown message types are counted and ignored, so a newer
 Claude Code version with extra message types does not break the run.
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunStatus
 from ..core.redaction import redact_text, sanitize
 from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL
+from ..core.time import utcnow
 from ..database import session_scope
 from ..models import Agent, Run
 from ..repositories import scoped
@@ -35,6 +37,7 @@ from ..services.agents import AgentService, safe_name
 from ..services.events import EventService
 from ..services.messages import MessageService
 from ..services.runs import RunService
+from .plan_usage import update_plan_usage
 
 log = logging.getLogger(__name__)
 
@@ -162,7 +165,9 @@ class StreamMapper:
                     self._user(session, run, message)
                 elif kind == "result":
                     self._result(session, run, message)
-                elif kind in ("stream_event", "rate_limit_event", "prompt_suggestion"):
+                elif kind == "rate_limit_event":
+                    self._plan_usage(run, message)
+                elif kind in ("stream_event", "prompt_suggestion"):
                     return
                 else:
                     key = str(kind)[:40]
@@ -437,6 +442,15 @@ class StreamMapper:
                         idempotency_key=f"stream:tool:{tool_use_id}:result",
                     )
 
+    # ------------------------------------------------------------------ plan usage
+    def _plan_usage(self, run: Run, message: dict[str, Any]) -> None:
+        """Keep the run's share of the Claude plan limit up to date (see plan_usage.py). No event: it
+        changes often, and the dashboard reads it from the run with the next snapshot."""
+        current = run.usage_json or {}
+        updated = update_plan_usage(current.get("plan_usage"), message.get("rate_limit_info"), utcnow().isoformat())
+        if updated is not None:
+            run.usage_json = {**current, "plan_usage": updated}  # a new dict, so SQLAlchemy sees the change
+
     # ------------------------------------------------------------------ result
     def _result(self, session: Session, run: Run, message: dict[str, Any]) -> None:
         self.state.result = message
@@ -452,6 +466,7 @@ class StreamMapper:
             "cost_note": "Client-side estimate from Claude Code. Not an invoice.",
             "model_usage": sanitize(message.get("modelUsage")) if isinstance(message.get("modelUsage"), dict) else None,
             "subtype": message.get("subtype"),
+            "plan_usage": (run.usage_json or {}).get("plan_usage"),
         }
         run.usage_json = report
         events = self._events(session)

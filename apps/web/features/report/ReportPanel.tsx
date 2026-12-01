@@ -1,7 +1,7 @@
 "use client";
-import { AlertTriangle, Check, Copy, Download, FileText, Globe, Loader2, Maximize2, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Copy, Download, FileText, Globe, Loader2, Maximize2, RotateCcw, Sparkles, User } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
 import { Markdown } from "@/components/ui/Markdown";
 import { Modal } from "@/components/ui/Modal";
@@ -13,6 +13,7 @@ import { runStatusTone, taskStatusTone } from "@/lib/colors";
 import { durationMs, formatDateTime, formatDuration, shortId } from "@/lib/format";
 import { buildReportMarkdown, estimatedCost } from "@/lib/report";
 import type { AgentRead, RunRead, TaskRead } from "@/lib/types";
+import { ClaudeUsageText } from "../usage/ClaudeUsage";
 
 export interface ReportPanelProps {
   run: RunRead;
@@ -25,14 +26,17 @@ export interface ReportPanelProps {
 function TaskResults({ tasks, agents }: { tasks: TaskRead[]; agents: Map<string, AgentRead> }) {
   if (tasks.length === 0) return null;
   return (
-    <section aria-label="Task results" className="mt-4">
-      <h3 className="af-label mb-1.5">Task results ({tasks.length})</h3>
-      <ul className="flex flex-col gap-1.5">
+    <details className="group mt-5 rounded-md border border-line-soft bg-panel-2/40" aria-label="Task results">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-fg-2 hover:text-fg">
+        <ChevronRight aria-hidden size={13} className="transition-transform group-open:rotate-90" />
+        Show the agents&apos; work ({tasks.length} {tasks.length === 1 ? "task" : "tasks"})
+      </summary>
+      <ul className="flex flex-col gap-1.5 border-t border-line-soft p-2">
         {tasks.map((task) => {
           const agent = task.assigned_agent_id ? agents.get(task.assigned_agent_id) : undefined;
           return (
             <li key={task.id}>
-              <details className="group rounded-md border border-line-soft bg-panel-2/60">
+              <details className="rounded-md border border-line-soft bg-panel-2/60">
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-2.5 py-1.5 text-[12px]">
                   {agent ? <AgentAvatar name={agent.name} role={agent.role} size={16} /> : null}
                   <span className="min-w-0 flex-1 truncate font-medium text-fg">{task.title}</span>
@@ -52,7 +56,36 @@ function TaskResults({ tasks, agents }: { tasks: TaskRead[]; agents: Map<string,
           );
         })}
       </ul>
-    </section>
+    </details>
+  );
+}
+
+/** The user's task, shown like the user's message in a chat. */
+function UserMessage({ text }: { text: string }) {
+  return (
+    <div className="flex justify-end" aria-label="Your request">
+      <div className="max-w-[85%] rounded-2xl rounded-tr-sm border border-line-soft bg-panel-2 px-3.5 py-2.5">
+        <div className="mb-1 flex items-center justify-end gap-1.5 text-[11px] text-fg-3">
+          You <User aria-hidden size={12} />
+        </div>
+        <p className="line-clamp-6 whitespace-pre-wrap text-[13px] leading-relaxed text-fg">{text}</p>
+      </div>
+    </div>
+  );
+}
+
+/** The orchestrator's reply, shown like Claude's answer in a chat. */
+function AssistantMessage({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex gap-2.5" aria-label="Answer">
+      <div aria-hidden className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+        <Sparkles size={13} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="mb-1 text-[11px] text-fg-3">Orchestrator</div>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -64,25 +97,23 @@ function ReportBody({ run, tasks, agents, runEnded, onRetry, retrying }: ReportP
   let main;
   if (!runEnded) {
     main = (
-      <div role="status" className="flex items-start gap-3 rounded-md border border-line-soft bg-panel-2/50 px-3 py-3 text-[12px]">
-        <Loader2 aria-hidden size={16} className="mt-0.5 animate-spin text-primary" />
-        <div>
-          <p className="font-medium text-fg">The orchestrator is still working.</p>
-          <p className="text-fg-2">
-            The final report appears here when the run finishes. {tasks.length ? `${done} of ${tasks.length} tasks are done.` : "No tasks yet."}
-          </p>
-        </div>
+      <div role="status" className="flex items-center gap-2 text-[13px] text-fg-2">
+        <Loader2 aria-hidden size={15} className="animate-spin text-primary" />
+        <span>
+          <span className="font-medium text-fg">The orchestrator is still working.</span>{" "}
+          {tasks.length ? `${done} of ${tasks.length} tasks are done.` : "No tasks yet."} The answer appears here when the run finishes.
+        </span>
       </div>
     );
   } else if (run.status === "completed" && run.final_summary?.trim()) {
-    main = <Markdown text={run.final_summary} />;
+    main = <Markdown text={run.final_summary} className="text-[14px] text-fg" />;
   } else {
     const failed = run.status === "failed";
     main = (
       <div role="alert" className={`rounded-md border px-3 py-2.5 text-[12px] ${failed ? "border-red/50 bg-red/10" : "border-line bg-panel-2/60"}`}>
         <p className="flex items-center gap-2 font-semibold text-fg">
           <AlertTriangle aria-hidden size={14} className={failed ? "text-red" : "text-fg-2"} />
-          {failed ? "The run failed. No final report was written." : run.status === "cancelled" ? "The run was cancelled." : "The run ended without a report."}
+          {failed ? "The run failed. No answer was written." : run.status === "cancelled" ? "The run was cancelled." : "The run ended without an answer."}
         </p>
         {run.error_message ? <Markdown text={run.error_message} className="mt-1.5 text-[12px]" /> : null}
         <div className="mt-2.5 flex flex-wrap gap-2">
@@ -100,14 +131,17 @@ function ReportBody({ run, tasks, agents, runEnded, onRetry, retrying }: ReportP
   }
 
   return (
-    <div className="px-4 py-3">
-      {main}
-      <TaskResults tasks={tasks} agents={agentById} />
+    <div className="mx-auto flex max-w-[900px] flex-col gap-4 px-4 py-4">
+      <UserMessage text={run.task_description} />
+      <AssistantMessage>
+        {main}
+        <TaskResults tasks={tasks} agents={agentById} />
+      </AssistantMessage>
     </div>
   );
 }
 
-/** Panel D: the final report of the run, with the task results and retry actions. */
+/** Panel D: the final answer of the run, shown like a Claude chat reply, with the agents' work and retry actions. */
 export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: ReportPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -116,9 +150,11 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
   const cost = estimatedCost(run);
   const duration = durationMs(run.started_at, run.completed_at);
 
+  // Copy gives the answer itself, as Claude chat does. Download gives the full document with the task results.
+  const answer = run.final_summary?.trim() || markdown;
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(markdown);
+      await navigator.clipboard.writeText(answer);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -141,19 +177,19 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
     <Panel
       id="final-report"
       label="Panel D"
-      title="Final Report"
+      title="Final Answer"
       className={className}
       bodyClassName="flex flex-col"
       actions={
         <>
           <StatusBadge tone={runStatusTone(run.status)} status={run.status} pulse={!runEnded} />
-          <button type="button" className="af-icon-btn" aria-label="Copy report as Markdown" title={copied ? "Copied" : "Copy as Markdown"} onClick={() => void copy()}>
+          <button type="button" className="af-icon-btn" aria-label="Copy answer as Markdown" title={copied ? "Copied" : "Copy answer"} onClick={() => void copy()}>
             {copied ? <Check aria-hidden size={13} /> : <Copy aria-hidden size={13} />}
           </button>
-          <button type="button" className="af-icon-btn" aria-label="Download report as Markdown" title="Download .md" onClick={download}>
+          <button type="button" className="af-icon-btn" aria-label="Download answer and agent work as Markdown" title="Download .md (answer and agent work)" onClick={download}>
             <Download aria-hidden size={13} />
           </button>
-          <button type="button" className="af-icon-btn" aria-label="Open report in a large window" title="Open large" onClick={() => setExpanded(true)}>
+          <button type="button" className="af-icon-btn" aria-label="Open answer in a large window" title="Open large" onClick={() => setExpanded(true)}>
             <Maximize2 aria-hidden size={13} />
           </button>
           {runEnded && run.source !== "claude_code" ? (
@@ -174,7 +210,16 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
         </span>
         {run.completed_at ? <span>Finished: {formatDateTime(run.completed_at)}</span> : null}
         {duration !== null && runEnded ? <span>Duration: {formatDuration(duration)}</span> : null}
-        {cost !== null ? <span title="Client-side estimate from Claude Code. Not an invoice.">Estimated cost (client-side): ${cost.toFixed(2)}</span> : null}
+        {run.source !== "claude_code" ? (
+          <span className="text-fg-2">
+            <ClaudeUsageText run={run} />
+          </span>
+        ) : null}
+        {cost !== null ? (
+          <span title="Client-side estimate from Claude Code at API list prices. On a Claude plan this is not billed; the Claude usage above is what counts.">
+            Estimated cost (client-side): ${cost.toFixed(2)}
+          </span>
+        ) : null}
         {run.retry_of_run_id ? (
           <Link href={`?run=${encodeURIComponent(run.retry_of_run_id)}`} className="text-primary underline underline-offset-2">
             Retry of run {shortId(run.retry_of_run_id)}
@@ -187,7 +232,7 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
         </p>
       ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
-      <Modal open={expanded} onClose={() => setExpanded(false)} title={`Final Report — ${run.title}`} width={960}>
+      <Modal open={expanded} onClose={() => setExpanded(false)} title={`Final Answer — ${run.title}`} width={960}>
         <div className="-mx-4 max-h-[75vh] overflow-y-auto">{body}</div>
       </Modal>
     </Panel>
