@@ -24,7 +24,7 @@ Local mode assumes:
 | API key billing | A run uses an API key instead of the subscription by accident | API key variables removed from the child environment (3.3) |
 | Files on the computer | An agent edits or deletes files outside the intended folder | Workspace roots, edits by default only in the run's own folder, confirmation for other folders, permission policy, deny list (3.4, 3.5) |
 | Local services | A web page tells an agent to call the local API or another local service | The Scrapling tools refuse localhost and private network addresses and `cdp_url` (`agent_fleet/scraping/guard.py`); Scrapling refuses redirects to private addresses |
-| The unattended runner session | An untrusted workspace injects hooks, MCP servers, settings or Python modules | `--strict-mcp-config`, `--setting-sources user`, `python -I` (3.6) |
+| The unattended runner session | An untrusted workspace injects hooks, MCP servers, settings or Python modules | `--strict-mcp-config`, empty `--setting-sources`, `python -I` (3.6) |
 | Command execution | Prompt text breaks out of an argument | Argument arrays, no shell, native binary instead of `.cmd` shim (3.7) |
 | Stored data | Secrets or hidden reasoning end up in the database or logs | Redaction and sanitizing (3.8) |
 | Run integrity | A runner session creates runs or writes into other runs | Run-bound MCP mode (3.9) |
@@ -123,7 +123,7 @@ Your Claude Code permission settings govern that session.
 | Option | Effect |
 |---|---|
 | `--strict-mcp-config` with a run-specific `--mcp-config` | The workspace `.mcp.json` cannot add MCP servers |
-| `--setting-sources user` | The workspace `.claude/settings.json` cannot add hooks or permission rules |
+| `--setting-sources ""` | Neither the workspace nor the user's settings (plugins, hooks) apply to the run |
 | `python -I -m agent_fleet.mcp` | Python modules in the workspace cannot shadow the MCP SDK or inject code |
 
 The last row fixes a real bug. Regression test:

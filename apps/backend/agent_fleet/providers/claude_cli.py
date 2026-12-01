@@ -33,6 +33,7 @@ REQUIRED_FLAGS = (
     "--tools",
     "--permission-prompts",
     "--setting-sources",
+    "--disable-slash-commands",
 )
 # Environment variables that would switch Claude Code from the subscription login to API billing.
 API_CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")

@@ -53,7 +53,7 @@ further subagents.
 One source serves both modes:
 
 - Interactive Claude Code in this repository reads `.claude/agents/*.md` directly.
-- The runner cannot rely on that, because it passes `--setting-sources user` and may run in another folder.
+- The runner cannot rely on that, because it passes an empty `--setting-sources` and may run in another folder.
   Thus `runner/agent_defs.py`:
   1. parses the YAML front matter of each `.md` file (`parse_markdown`),
   2. keeps `description`, `tools`, `disallowedTools`, `model`, `maxTurns`, `effort` and the body as
@@ -81,7 +81,7 @@ Test: `tests/test_runner.py::test_agent_definitions_load_with_expected_models`.
   --strict-mcp-config
   --agents data/runs/<run_id>/agents.json
   --permission-prompts none
-  --setting-sources user
+  --setting-sources "" --disable-slash-commands
   <policy options from runner/policy.policy_args()>
 ```
 
@@ -92,7 +92,8 @@ Why each special option is there:
 | `-p` (print mode) | Unattended run; one session, then exit |
 | `--output-format stream-json --verbose` | Newline-delimited JSON events that the runner can parse |
 | `--mcp-config` + `--strict-mcp-config` | Use only the run-bound Agent Fleet MCP server. `-p` loads the `.mcp.json` of the working folder otherwise, and an untrusted workspace could add servers. |
-| `--setting-sources user` | Do not load project settings of the workspace. An untrusted repository cannot add hooks or permission rules. Your user settings still apply. |
+| `--setting-sources ""` | Load no settings files: not the workspace's (an untrusted repository cannot add hooks or permission rules) and not the user's (their plugins would add unrelated agents, skills and hooks). The subscription login still works. |
+| `--disable-slash-commands` | No skills or slash commands in the unattended run. |
 | `--permission-prompts none` | Never wait for an approval. A denied tool appears as a `permission_denied` system message and in `permission_denials` of the result. |
 | `--agents <file>` | The four worker definitions (section 1.3) |
 

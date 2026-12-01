@@ -422,7 +422,7 @@ Agent Fleet is a **local, single-user** tool. Its local mode is **not** a multi-
 - **Confined runs.** Workspace paths must sit inside allowed roots (symlinks and `..` cannot escape). A run's MCP
   server is bound to that run and starts in Python isolated mode, so workspace files cannot inject code.
 - **Untrusted repositories.** Runs ignore the workspace's own `.mcp.json` and project settings
-  (`--strict-mcp-config`, `--setting-sources user`).
+  (`--strict-mcp-config`, empty `--setting-sources`).
 
 The local Claude Code connector is a **local development / self-hosted integration**. It does not bundle, modify or
 redistribute Claude Code, and it refuses to run in commercial mode. Full model and production requirements:
