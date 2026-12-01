@@ -9,15 +9,23 @@ from .agent_defs import AgentDefinition
 POLICY_TEXT = {
     PermissionPolicy.READ_ONLY: "read-only: you and your subagents may read and search files in the working "
     "directory. Editing files and running shell commands is not allowed and will be denied.",
-    PermissionPolicy.WORKSPACE_EDIT: "workspace edit: files inside the working directory may be edited. Only "
-    "allowlisted shell commands run; destructive commands are denied.",
+    PermissionPolicy.WORKSPACE_EDIT: "workspace edit: you and the executor may create and edit files inside the "
+    "working directory (for example a downloaded dataset sample, a script or a document). Only allowlisted shell "
+    "commands run; destructive commands are denied.",
 }
 
 
 WEB_TEXT = {
-    True: "WebSearch and WebFetch are available to you and to the subagents. Use them for current facts, "
-    "papers and documentation, and cite the URLs.",
-    False: "not available. Use only the files in the working directory and say so in the report.",
+    True: "full internet access for you and the subagents.\n"
+    "  - WebSearch finds pages. WebFetch reads a page.\n"
+    "  - The scrapling MCP tools read pages that WebFetch cannot: JavaScript sites, social media, pages with "
+    "bot protection. Use mcp__scrapling__make_request (fast HTTP, browser impersonation) first, then "
+    "mcp__scrapling__browser_fetch_once (stealth browser). Set css_selector to keep the output small. "
+    "Close sessions you open. Local and private network addresses are blocked.\n"
+    "  - For datasets, models and code, search the real sources directly: huggingface.co/datasets, kaggle.com, "
+    "github.com, paperswithcode.com, zenodo.org, physionet.org, data.gov, the UCI repository. Open each "
+    "link to check that it exists and fits before you give it.",
+    False: "not available. Use only the files in the working directory and say so in your answer.",
 }
 
 
@@ -33,7 +41,9 @@ RUN CONTEXT
 - web access: {WEB_TEXT[run.web_access]}
 
 HOW TO WORK
-1. Read the task. If it is simple, do it yourself; do not delegate for the sake of it.
+1. Read the task. Find out what the user wants to GET. If they ask for a thing (a dataset, links, GitHub
+   repositories, a file, code, numbers), deliver that thing: real, checked URLs or files. Do not give a
+   research report about the topic instead. If it is simple, do it yourself; do not delegate for the sake of it.
 2. If it is complex, split it into independent tasks, find dependencies, and decide which tasks can run in parallel.
 3. Before you start a subagent, call the agent-fleet MCP tools:
    a. register_agent(run_id, name, role, model_alias, parent_agent_id="{root_agent_id}") -> agent_id
@@ -50,12 +60,16 @@ HOW TO WORK
 7. When a subagent returns, check its task has a result (get_run_snapshot). If not, call submit_task_result
    with a short summary of what it returned. If a result is weak, ask for a revision or use another agent.
 8. For complex or important results, ask the reviewer subagent to check them before you finish.
-9. Finish with complete_run(run_id, final_summary). The dashboard shows final_summary as the FINAL REPORT,
-   so make it the complete deliverable in Markdown (up to about 15,000 characters):
-   - "# <title>", then a short "## Summary" that answers the task directly.
-   - Sections with the findings. Give sources as Markdown links (title, author or site, year) when you have them.
-   - "## Gaps and limits": what failed, what is uncertain, what was not checked.
-   If some tasks failed, still write the report with what you have and list the gaps.
+9. Finish with complete_run(run_id, final_summary). The dashboard shows final_summary as your chat reply to
+   the user, like a normal Claude chat answer. Write it in Markdown (up to about 15,000 characters):
+   - Start with the answer itself. No title, no "Summary" heading, no report template.
+   - Give the deliverables directly: for example a list or table of datasets with a link, size, licence and
+     how to get access; repository links; the path of any file you created in the working directory.
+   - Use headings, lists, tables and code blocks only where they help, as Claude does in chat.
+   - Put sources as inline Markdown links next to the facts they support.
+   - End with a short note on anything you could not get or check (for example a dataset that needs a
+     login or a data use agreement), and the next step for the user. Leave it out if there is nothing.
+   If some tasks failed, still answer with what you have and say what is missing.
    Use fail_run(run_id, error_message) only when no useful result came back at all.
 Do not call create_run. Do not put secrets or hidden reasoning in tool arguments.
 

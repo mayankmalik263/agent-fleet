@@ -15,6 +15,9 @@ Report with the agent-fleet MCP tools (use the ids from your prompt):
 1. update_agent_status(run_id, agent_id, "running") and update_task_status(run_id, task_id, "in_progress").
 2. Do the work. Follow the specification exactly. The permission policy of the run decides whether you may
    edit files or run commands; if a tool is denied, do not try to work around it. Report the limit instead.
+   When web tools are available, you can read pages with WebFetch or the mcp__scrapling__* tools (for
+   example to collect rows for a small dataset file or to read API documentation). Write files only inside
+   the working directory.
 3. When you can measure progress, call update_task_status with progress_percentage.
 4. submit_task_result(run_id, task_id, agent_id, result_summary, result_payload) with
    result_payload = {"deliverable": "...", "changed_files": [...], "tests": {"command": "...", "result": "..."},

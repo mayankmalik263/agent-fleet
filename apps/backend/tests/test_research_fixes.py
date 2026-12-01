@@ -34,14 +34,17 @@ def test_web_access_adds_web_tools_per_run(db_url):
 
 
 def test_api_stores_web_access_and_prompt_mentions_it(client, session_factory, workspace_id):
-    on = client.post("/api/v1/runs", json={"task_description": "Find papers", "web_access": True}).json()
-    off = client.post("/api/v1/runs", json={"task_description": "Find papers"}).json()
-    assert on["web_access"] is True and off["web_access"] is False  # default: AGENT_FLEET_ALLOW_WEB_TOOLS
+    default = client.post("/api/v1/runs", json={"task_description": "Find papers"}).json()
+    off = client.post("/api/v1/runs", json={"task_description": "Find papers", "web_access": False}).json()
+    assert default["web_access"] is True and off["web_access"] is False  # default: AGENT_FLEET_ALLOW_WEB_TOOLS
     with session_scope(session_factory) as s:
-        run = s.get(Run, on["id"])
-        prompt = build_prompt(run, "root-id", load_definitions())
-    assert "WebSearch and WebFetch are available" in prompt
-    assert "FINAL REPORT" in prompt and "## Gaps and limits" in prompt
+        prompt = build_prompt(s.get(Run, default["id"]), "root-id", load_definitions())
+        prompt_off = build_prompt(s.get(Run, off["id"]), "root-id", load_definitions())
+    assert "full internet access" in prompt and "mcp__scrapling__make_request" in prompt
+    assert "mcp__scrapling" not in prompt_off and "web access: not available" in prompt_off
+    # The answer is a chat reply with the deliverables, not a report template.
+    assert "chat reply" in prompt and "deliver that thing" in prompt
+    assert "## Gaps and limits" not in prompt
 
 
 def test_runner_passes_web_tools_and_disables_background_subagents(session_factory, workspace_id, monkeypatch):
