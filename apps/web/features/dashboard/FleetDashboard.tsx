@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { useAgentSelection } from "@/hooks/useAgentSelection";
+import { useViewMode } from "@/hooks/useViewMode";
 import { isRunningAgent } from "@/lib/liveState";
 import { AgentInspector } from "../inspector/AgentInspector";
 import { AgentNetworkPanel } from "../network/AgentNetworkPanel";
@@ -17,6 +18,22 @@ const MOBILE_VIEWS: { id: MobileView; label: string }[] = [
   { id: "tasks", label: "Tasks" },
   { id: "report", label: "Report" },
 ];
+
+/** Simple view: only the conversation (question, answer, files, follow-up). For people who do not need the agent details. */
+function SimpleBody({ ctx, onShowDetails }: { ctx: RunScopeContext; onShowDetails: () => void }) {
+  const { live } = ctx;
+  return (
+    <div className="flex flex-1 flex-col gap-2 p-3">
+      <ReportPanel run={live.run} tasks={live.tasks} agents={live.agents} runEnded={live.ended} className="min-h-[60vh] flex-1" />
+      <p className="text-center text-[11px] text-fg-3">
+        {live.ended ? "Done." : `${live.agents.length} agents are working on this.`}{" "}
+        <button type="button" className="text-primary underline underline-offset-2" onClick={onShowDetails}>
+          Show the agents, timeline and tasks
+        </button>
+      </p>
+    </div>
+  );
+}
 
 function DashboardBody({ ctx }: { ctx: RunScopeContext }) {
   const { live, events, runId, stream } = ctx;
@@ -87,6 +104,7 @@ function DashboardBody({ ctx }: { ctx: RunScopeContext }) {
 
 /** Home page: the Multi-Agent Fleet dashboard. */
 export function FleetDashboard() {
+  const [view, setView] = useViewMode();
   return (
     <RunScope
       header={({ openNewRun, runControls, connection, live }) => {
@@ -98,10 +116,20 @@ export function FleetDashboard() {
               totalMessages: live.messageCount,
             }
           : null;
-        return <DashboardHeader stats={stats} run={live?.run ?? null} runSelector={runControls} connection={connection} onNewRun={openNewRun} />;
+        return (
+          <DashboardHeader
+            stats={stats}
+            run={live?.run ?? null}
+            runSelector={runControls}
+            connection={connection}
+            onNewRun={openNewRun}
+            view={view}
+            onViewChange={setView}
+          />
+        );
       }}
     >
-      {(ctx) => <DashboardBody ctx={ctx} />}
+      {(ctx) => (view === "simple" ? <SimpleBody ctx={ctx} onShowDetails={() => setView("detailed")} /> : <DashboardBody ctx={ctx} />)}
     </RunScope>
   );
 }

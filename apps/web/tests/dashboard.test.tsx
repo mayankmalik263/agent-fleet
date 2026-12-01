@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FleetDashboard } from "@/features/dashboard/FleetDashboard";
+import { VIEW_MODE_KEY } from "@/hooks/useViewMode";
 import { events, makeAgentDetails, makeEvent, makeRunListItem, makeSnapshot, messages, RUN_ID } from "./fixtures";
 import { mockFetch, MockEventSource, renderWithClient } from "./helpers";
 
@@ -20,6 +21,22 @@ describe("Fleet dashboard", () => {
   beforeEach(() => {
     MockEventSource.reset();
     vi.stubGlobal("EventSource", MockEventSource);
+    // These tests check the detailed view. The simple view (the default) has its own test below.
+    window.localStorage.setItem(VIEW_MODE_KEY, "detailed");
+  });
+
+  it("starts in the simple view: only the answer, and a switch to the details", async () => {
+    window.localStorage.removeItem(VIEW_MODE_KEY);
+    mockFetch(routes());
+    renderWithClient(<FleetDashboard />);
+    expect(await screen.findByRole("heading", { name: "Final Answer" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Simple" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("heading", { name: "Agent Network" })).toBeNull();
+    expect(screen.queryByLabelText(/^Total agents:/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show the agents, timeline and tasks" }));
+    expect(await screen.findByRole("heading", { name: "Agent Network" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Detailed" })).toHaveAttribute("aria-pressed", "true");
+    expect(window.localStorage.getItem(VIEW_MODE_KEY)).toBe("detailed");
   });
 
   it("loads the latest run and shows real counters, graph and timeline", async () => {
