@@ -35,6 +35,10 @@ Write-Host "== Installing Python packages ==" -ForegroundColor Cyan
 uv sync --directory apps/backend
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "== Installing the Scrapling browser (Chromium for stealth scraping) ==" -ForegroundColor Cyan
+uv run --directory apps/backend scrapling install
+if ($LASTEXITCODE -ne 0) { Write-Host "Scrapling browser install failed. HTTP scraping still works; browser scraping does not." -ForegroundColor Yellow }
+
 Write-Host "== Creating / upgrading the database ==" -ForegroundColor Cyan
 uv run --directory apps/backend agent-fleet-db upgrade
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

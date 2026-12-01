@@ -1,8 +1,9 @@
 """Turn a run's permission policy into Claude Code CLI options.
 
-Read-only (default): built-in tools limited to Read/Grep/Glob/Agent, mode dontAsk (anything not
-pre-approved is denied, never prompted). Workspace edit (needs dashboard confirmation): adds Edit/Write
-and an explicit Bash allowlist in acceptEdits mode; destructive commands are denied.
+Read-only: built-in tools limited to Read/Grep/Glob/Agent, mode dontAsk (anything not pre-approved is
+denied, never prompted). Workspace edit (the default): adds Edit/Write and an explicit Bash allowlist in
+acceptEdits mode; destructive commands are denied. Web access adds WebSearch/WebFetch and the Scrapling
+scraping tools (a second MCP server, see agent_fleet.scraping).
 `--permission-prompts none` makes sure an unattended run never waits for an approval.
 Never used: --dangerously-skip-permissions, bypassPermissions.
 """
@@ -24,6 +25,28 @@ MCP_TOOLS = (
     "complete_run",
     "fail_run",
     "query_code_graph",
+)
+SCRAPLING_SERVER_NAME = "scrapling"
+# The tools of Scrapling's MCP server (scrapling.core.ai.ScraplingMCPServer). Agents use them to read pages
+# that WebFetch cannot: JavaScript sites, social media, pages with bot protection.
+SCRAPLING_TOOLS = (
+    "make_request",
+    "browser_fetch_once",
+    "open_request_session",
+    "session_make_request",
+    "browser_open",
+    "browser_fetch",
+    "browser_extract",
+    "browser_actions",
+    "browser_evaluate",
+    "browser_screenshot",
+    "browser_observe",
+    "browser_network_requests",
+    "browser_network_request",
+    "browser_save_state",
+    "browser_load_state",
+    "list_sessions",
+    "close_session",
 )
 READ_TOOLS = ("Read", "Grep", "Glob", "Agent")
 WEB_TOOLS = ("WebSearch", "WebFetch")
@@ -50,8 +73,11 @@ DENY_DESTRUCTIVE = (
 )
 
 
-def mcp_tool_rules() -> list[str]:
-    return [f"mcp__{MCP_SERVER_NAME}__{name}" for name in MCP_TOOLS]
+def mcp_tool_rules(*, web: bool = False) -> list[str]:
+    rules = [f"mcp__{MCP_SERVER_NAME}__{name}" for name in MCP_TOOLS]
+    if web:
+        rules += [f"mcp__{SCRAPLING_SERVER_NAME}__{name}" for name in SCRAPLING_TOOLS]
+    return rules
 
 
 def policy_args(policy: PermissionPolicy, settings: Settings, *, web_access: bool | None = None) -> list[str]:
@@ -59,7 +85,7 @@ def policy_args(policy: PermissionPolicy, settings: Settings, *, web_access: boo
     web = list(WEB_TOOLS) if allow_web else []
     if policy == PermissionPolicy.READ_ONLY:
         tools = [*READ_TOOLS, *web]
-        allowed = [*tools, *mcp_tool_rules()]
+        allowed = [*tools, *mcp_tool_rules(web=allow_web)]
         return [
             "--tools",
             ",".join(tools),
@@ -72,7 +98,7 @@ def policy_args(policy: PermissionPolicy, settings: Settings, *, web_access: boo
         ]
     tools = [*READ_TOOLS, *EDIT_TOOLS, *web]
     bash_rules = [f"Bash({pattern})" for pattern in settings.edit_bash_patterns]
-    allowed = [*READ_TOOLS, "Edit", "Write", *web, *bash_rules, *mcp_tool_rules()]
+    allowed = [*READ_TOOLS, "Edit", "Write", *web, *bash_rules, *mcp_tool_rules(web=allow_web)]
     return [
         "--tools",
         ",".join(tools),

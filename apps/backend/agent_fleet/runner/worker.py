@@ -29,7 +29,7 @@ from ..services.queue import RunQueue
 from ..services.runs import MAX_DESCRIPTION, RunService
 from .agent_defs import agents_json, load_definitions
 from .event_mapper import AUTH_ERRORS, StreamMapper
-from .policy import MCP_SERVER_NAME
+from .policy import MCP_SERVER_NAME, SCRAPLING_SERVER_NAME
 from .prompt import build_prompt
 
 log = logging.getLogger("agent_fleet.runner")
@@ -218,6 +218,14 @@ class Runner:
                     }
                 }
             }
+            if run.web_access:
+                # Scrapling's MCP server (stealth HTTP and browser scraping), with the public-URL guard.
+                mcp_config["mcpServers"][SCRAPLING_SERVER_NAME] = {
+                    "type": "stdio",
+                    "command": self.python,
+                    "args": ["-I", "-m", "agent_fleet.scraping"],
+                    "env": {"AGENT_FLEET_LOG_LEVEL": "WARNING"},
+                }
             mcp_path = run_dir / "mcp.json"
             mcp_path.write_text(json.dumps(mcp_config, indent=2), encoding="utf-8")
             agents_path = run_dir / "agents.json"
