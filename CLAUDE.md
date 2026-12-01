@@ -155,7 +155,7 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- The merged branch `feat/scraping-chat-answer-usage` still exists on GitHub; delete it when no longer needed.
+- The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - Run subagents include every agent from the user's plugins (`--setting-sources user`), not only the 4
   Agent Fleet agents (seen in run `e199c8ad` session_started payload). Consider limiting this.
