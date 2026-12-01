@@ -94,6 +94,10 @@ When the user asks you to run or record an orchestration:
 
 ## Change log
 
+- 2026-12-01 — Committed all 2026-12-01 work as 5 commits on branch `feat/scraping-chat-answer-usage` and pushed it
+  to GitHub (not merged into `master`). The saved Git login belongs to another account (`Kasa-Traders`), so the
+  push used the active `gh` account `mayankmalik263` for that one command.
+
 - 2026-12-01 — Removed the "used now" bars and reset times from the Claude usage card. Why: the shown reset
   days and times did not match the user's account, and the user asked to show only the run's share.
   Files: `apps/web/features/usage/ClaudeUsage.tsx`, `apps/web/lib/planUsage.ts`, `apps/web/tests/planUsage.test.tsx`.
@@ -118,7 +122,7 @@ When the user asks you to run or record an orchestration:
   researcher/executor agents now ask for real deliverables and a chat-style answer (`runner/prompt.py`,
   `.claude/agents/`); Panel D is a chat view (`apps/web/features/report/ReportPanel.tsx`). Tests:
   `tests/test_scraping.py` (new), updated API/service/runner/research tests and web tests. Docs: README,
-  AGENTS.md, docs/DESIGN.md, DEVELOPMENT.md, SECURITY.md. Not committed yet.
+  AGENTS.md, docs/DESIGN.md, DEVELOPMENT.md, SECURITY.md.
 
 - 2026-11-25 — Fixed the failed "MCP research papers" run (`3803a288`). Causes: no web tools; Claude Code
   started subagents in the background, so their "Async agent launched" result closed them too early.
@@ -148,6 +152,9 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
+- Branch `feat/scraping-chat-answer-usage` is pushed but not merged into `master` (no pull request yet).
+- `git push` with the saved login fails (403, account `Kasa-Traders`). Push with
+  `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push`, or run `gh auth setup-git`.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - Run subagents include every agent from the user's plugins (`--setting-sources user`), not only the 4
   Agent Fleet agents (seen in run `e199c8ad` session_started payload). Consider limiting this.
