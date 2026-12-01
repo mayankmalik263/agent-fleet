@@ -11,6 +11,7 @@ import type {
   Page,
   ProviderStatus,
   RunCreate,
+  RunFile,
   RunListItem,
   RunListParams,
   RunRead,
@@ -137,11 +138,17 @@ export const api = {
   runTasks: (id: string) => apiFetch<TaskRead[]>(`${v1}/runs/${encodeURIComponent(id)}/tasks`),
   runMessages: (id: string, query: { limit?: number; offset?: number; agent_id?: string } = {}) =>
     apiFetch<Page<MessageRead>>(`${v1}/runs/${encodeURIComponent(id)}/messages`, { query }),
+  runFiles: (id: string) => apiFetch<RunFile[]>(`${v1}/runs/${encodeURIComponent(id)}/files`),
   runApprovals: (id: string) => apiFetch<ApprovalRead[]>(`${v1}/runs/${encodeURIComponent(id)}/approvals`),
 
   agentDetails: (id: string) => apiFetch<AgentDetails>(`${v1}/agents/${encodeURIComponent(id)}`),
   getTask: (id: string) => apiFetch<TaskRead>(`${v1}/tasks/${encodeURIComponent(id)}`),
 };
+
+/** Download URL of one file of a run. */
+export function runFileUrl(runId: string, path: string): string {
+  return buildUrl(`${v1}/runs/${encodeURIComponent(runId)}/files/content`, { path });
+}
 
 /** URL of the SSE stream for one run, starting after the given sequence number. */
 export function eventStreamUrl(runId: string, after: number): string {

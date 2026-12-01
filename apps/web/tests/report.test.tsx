@@ -113,6 +113,22 @@ describe("Final Answer (Panel D)", () => {
     expect(within(work).getByText(`Show the agents' work (${tasks.length} tasks)`)).toBeInTheDocument();
   });
 
+  it("lists the run's files with download links", async () => {
+    mockFetch({
+      [`GET /api/v1/runs/${RUN_ID}/files`]: [
+        { path: "downloads/brats_sample.csv", size: 1536, modified_at: "2026-12-01T16:00:00Z" },
+        { path: "report.md", size: 300, modified_at: "2026-12-01T16:00:00Z" },
+      ],
+    });
+    const run = makeRun({ status: "completed", source: "dashboard", final_summary: "Done.", completed_at: "2026-12-01T16:01:00Z" });
+    renderWithClient(<ReportPanel run={run} tasks={[]} agents={agents} runEnded />);
+    const files = await screen.findByLabelText("Files from this run");
+    expect(within(files).getByText("Files from this run (2)")).toBeInTheDocument();
+    expect(within(files).getByText("1.5 KB")).toBeInTheDocument();
+    const link = within(files).getByRole("link", { name: "Download downloads/brats_sample.csv" });
+    expect(link.getAttribute("href")).toContain(`/api/v1/runs/${RUN_ID}/files/content?path=downloads%2Fbrats_sample.csv`);
+  });
+
   it("explains a failure and retries with web access", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({ [`POST /api/v1/runs/${RUN_ID}/retry`]: () => ({ status: 201, body: makeRun({ id: "run-retry", status: "queued" }) }) });

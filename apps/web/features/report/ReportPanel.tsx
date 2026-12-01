@@ -14,6 +14,7 @@ import { durationMs, formatDateTime, formatDuration, shortId } from "@/lib/forma
 import { buildReportMarkdown, estimatedCost } from "@/lib/report";
 import type { AgentRead, RunRead, TaskRead } from "@/lib/types";
 import { ClaudeUsageText } from "../usage/ClaudeUsage";
+import { RunFiles } from "./RunFiles";
 
 export interface ReportPanelProps {
   run: RunRead;
@@ -135,6 +136,7 @@ function ReportBody({ run, tasks, agents, runEnded, onRetry, retrying }: ReportP
       <UserMessage text={run.task_description} />
       <AssistantMessage>
         {main}
+        {run.source !== "claude_code" ? <RunFiles runId={run.id} live={!runEnded} /> : null}
         <TaskResults tasks={tasks} agents={agentById} />
       </AssistantMessage>
     </div>

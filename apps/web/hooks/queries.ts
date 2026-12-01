@@ -13,6 +13,7 @@ export const queryKeys = {
   agentsAll: ["agent"] as const,
   messages: (runId: string) => ["messages", runId] as const,
   approvals: (runId: string) => ["approvals", runId] as const,
+  files: (runId: string) => ["files", runId] as const,
 };
 
 export function useOverview() {
@@ -30,6 +31,11 @@ export function useSnapshot(runId: string | null) {
     enabled: !!runId,
     placeholderData: undefined,
   });
+}
+
+/** Files of a run. While the run works, the list refreshes every 5 seconds. */
+export function useRunFiles(runId: string, live: boolean) {
+  return useQuery({ queryKey: queryKeys.files(runId), queryFn: () => api.runFiles(runId), refetchInterval: live ? 5_000 : false });
 }
 
 export function useSystemStatus(options: { enabled?: boolean; refetchInterval?: number | false } = {}) {

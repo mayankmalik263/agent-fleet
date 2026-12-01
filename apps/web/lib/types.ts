@@ -80,6 +80,13 @@ export interface RunCreate {
   web_access?: boolean;
 }
 
+/** A file in the run's working folder (GET /runs/{id}/files). */
+export interface RunFile {
+  path: string;
+  size: number;
+  modified_at: string;
+}
+
 export interface RunRetry {
   /** Retry only this task. Omit to retry the whole run. */
   task_id?: string | null;
