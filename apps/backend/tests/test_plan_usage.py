@@ -98,3 +98,12 @@ def test_runner_records_plan_usage_and_keeps_it_after_the_result(session_factory
     assert plan["windows"]["five_hour"]["used"] == pytest.approx(0.07)  # 0.05 before the reset + 0.02 after
     assert plan["windows"]["five_hour"]["reset_during_run"] is True
     assert plan["windows"]["seven_day"]["used"] == pytest.approx(0.02)
+
+
+def test_plan_label_names_the_subscription_in_plain_words():
+    from agent_fleet.providers.registry import plan_label
+
+    assert plan_label({"authMethod": "claude.ai", "subscriptionType": "pro"}) == "Claude Pro subscription"
+    assert plan_label({"subscriptionType": "max"}) == "Claude Max subscription"
+    assert plan_label({"authMethod": "claude.ai"}) == "Claude subscription"
+    assert plan_label({}) == "Claude account"

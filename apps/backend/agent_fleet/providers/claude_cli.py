@@ -37,7 +37,8 @@ REQUIRED_FLAGS = (
 )
 # Environment variables that would switch Claude Code from the subscription login to API billing.
 API_CREDENTIAL_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
-_SAFE_AUTH_FIELDS = ("loggedIn", "authMethod", "apiProvider", "subscriptionType")
+# "email" shows the user which Claude account the runs use. It stays local: the API listens on 127.0.0.1 only.
+_SAFE_AUTH_FIELDS = ("loggedIn", "authMethod", "apiProvider", "subscriptionType", "email")
 
 
 @dataclass

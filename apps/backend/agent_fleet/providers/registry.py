@@ -17,7 +17,11 @@ def claude_code_health(refresh: bool = False) -> ProviderHealth:
         status = ProviderConnectionStatus.CONNECTED
     else:
         status = ProviderConnectionStatus.DISCONNECTED
-    message = "Ready: runs use your local Claude Code login." if info.ready else " ".join(info.problems)
+    message = (
+        f"Ready: runs use your {plan_label(info.auth)} through your local Claude Code login."
+        if info.ready
+        else " ".join(info.problems)
+    )
     return ProviderHealth(
         provider=ProviderName.CLAUDE_CODE_LOCAL.value,
         label="Local Claude Code",
@@ -33,6 +37,16 @@ def claude_code_health(refresh: bool = False) -> ProviderHealth:
             "commercial_mode": get_settings().commercial_mode,
         },
     )
+
+
+PLAN_NAMES = {"pro": "Claude Pro", "max": "Claude Max", "team": "Claude Team", "enterprise": "Claude Enterprise"}
+
+
+def plan_label(auth: dict[str, object]) -> str:
+    """ "Claude Pro subscription", or a neutral text when Claude Code does not say."""
+    plan = str(auth.get("subscriptionType") or "").lower()
+    name = PLAN_NAMES.get(plan, f"Claude {plan.title()}" if plan else "Claude")
+    return f"{name} subscription" if auth.get("authMethod") == "claude.ai" or plan else "Claude account"
 
 
 def anthropic_api_health() -> ProviderHealth:

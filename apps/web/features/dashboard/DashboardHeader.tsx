@@ -4,6 +4,7 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { runStatusTone } from "@/lib/colors";
 import type { ViewMode } from "@/hooks/useViewMode";
 import type { RunRead } from "@/lib/types";
+import { ClaudeAccountChip } from "../usage/ClaudeAccount";
 import { ClaudeUsageCard } from "../usage/ClaudeUsage";
 
 export interface HeaderStats {
@@ -73,6 +74,7 @@ export function DashboardHeader({ stats, run, runSelector, connection, onNewRun,
           {runSelector}
           {run ? <StatusBadge tone={runStatusTone(run.status)} status={run.status} pulse={run.status === "running"} /> : null}
           {connection}
+          <ClaudeAccountChip />
         </div>
         <div className="flex flex-wrap gap-2" aria-label="Run statistics" role="group">
           {run ? <ClaudeUsageCard run={run} /> : null}

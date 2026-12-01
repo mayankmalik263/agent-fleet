@@ -57,3 +57,21 @@ describe("Claude usage display", () => {
     expect(screen.getByText("Not recorded")).toBeInTheDocument();
   });
 });
+
+describe("Claude account", () => {
+  it("reads the plan and the email from the system status", async () => {
+    const { claudeAccount } = await import("@/features/usage/ClaudeAccount");
+    const { makeSystemStatus } = await import("./fixtures");
+    const base = makeSystemStatus();
+    const withAuth = {
+      ...base,
+      providers: base.providers.map((p) =>
+        p.provider === "claude_code_local"
+          ? { ...p, details: { ...p.details, auth: { loggedIn: true, subscriptionType: "pro", email: "me@example.com" } } }
+          : p,
+      ),
+    };
+    expect(claudeAccount(withAuth)).toEqual({ signedIn: true, plan: "Claude Pro", email: "me@example.com" });
+    expect(claudeAccount(undefined)).toBeNull();
+  });
+});

@@ -31,6 +31,7 @@
 - [Highlights](#-highlights)
 - [How it works](#-how-it-works)
 - [The agent team](#-the-agent-team)
+- [Who can use it](#-who-can-use-it)
 - [Quick start](#-quick-start)
 - [Using Agent Fleet](#-using-agent-fleet)
 - [The dashboard](#-the-dashboard)
@@ -193,6 +194,22 @@ status changes and result through the MCP tools. Subagents do not start further 
 
 ---
 
+## 👥 Who can use it
+
+Agent Fleet is for people who already pay for a **Claude Pro or Max subscription**. It needs no API key.
+
+- Each person runs Agent Fleet **on their own computer**, with **their own** Claude Code login.
+  Runs then use that person's subscription. The header shows which account the runs use
+  ("Runs use: Claude Pro · you@example.com").
+- You do not need a separate pay-per-use API key or a different model provider. Many people do not have one,
+  and the subscription you already have is enough.
+- Do not share one computer's Agent Fleet with other people: their runs would use your subscription, and the
+  local API has no login. Let each person install it.
+- On a Pro plan the limits are smaller. Every run shows how much of your 5-hour and weekly limits it used, and
+  New Run has an optional **Limit Claude usage** switch that stops a run at 10% of your 5-hour limit.
+
+---
+
 ## 🚀 Quick start
 
 ### Prerequisites
@@ -272,10 +289,13 @@ claude mcp add agent-fleet --scope user -- uv run --quiet --directory C:/path/to
 
 1. Open http://localhost:3000.
 2. Click **New Run**.
-3. Describe the task. Keep the provider **Local Claude Code** and the model **Sonnet**.
-4. Keep the policy **Read-only**, or choose **Workspace edit** and confirm the warning.
+3. Pick a **starting point** (for example "Find a dataset") or describe the task yourself. Keep the provider
+   **Local Claude Code** and the model **Sonnet**.
+4. The defaults are **Workspace edit** (the run works in its own new folder) and **web access** on. Switch on
+   **Limit Claude usage** if you want the run to stop at 10% of your 5-hour limit.
 5. Submit. The runner claims the run and starts Claude Code.
-6. Watch the network, the timeline and the tasks update live.
+6. Read the answer in the **Simple** view, or switch to **Detailed** to watch the network, timeline and tasks.
+7. Download the files that the run created, or type a **follow-up** under the answer to continue the conversation.
 
 A good first task:
 
@@ -328,11 +348,12 @@ timeline as `tool.failed` events.
 
 | Part | What you see |
 |---|---|
-| **Header** | Total agents, running agents, work items and messages for the selected run, the run status and the stream status. |
+| **Header** | The Simple / Detailed switch, the Claude account that runs use, the run's Claude usage (share of your 5-hour and weekly limits, and its optional limit), and in Detailed view the agent, task and message counts. |
+| **Simple view** (default) | Only the conversation: your request, the answer, the run's files and the follow-up box. |
 | **Panel A — Agent Network** | A hierarchy graph. Each node shows initials, name, model, status, tokens (or "Not available"), a live duration, completed tasks and tool calls. Zoom, pan, fit, search and focus. Select a node to highlight its relations; click it to open the **Agent Inspector**. |
 | **Panel B — Cross-Agent Collaboration** | **Story** view (default): what each agent did, in plain sentences and time order, with a run summary and filters (Conversation, Tool work, Progress, Problems). **Lanes** view: a timeline with one lane per agent, markers, arrows, zoom and filters. |
 | **Panel C — Teamwork Tasks** | Expandable task cards with filters (All, In progress, Pending, In review, Done, Failed) and search. A failed task of a finished run has **Retry task**. |
-| **Panel D — Final Answer** | A chat view: your request, then the orchestrator's answer as Markdown, like a Claude chat reply. The agents' task results are folded below. Copy (the answer), download (`.md` with the task results), a large view, and **Retry run** / **Retry with web access** when a run failed. |
+| **Panel D — Final Answer** | A chat view: earlier turns of the conversation, your request, then the orchestrator's answer as Markdown, like a Claude chat reply. **Files from this run** with download links. A **follow-up** box under a finished answer. The agents' task results are folded below. Copy (the answer), download (`.md`), a large view, and **Retry run** / **Retry with web access** / **Retry without the limit** when a run failed. |
 | **Other pages** | Runs, Agent Network, Tasks, Messages, Agents, Providers (Claude Code, runner and Graphify status) and Settings. |
 
 Below 1024 px wide, a **Network / Timeline / Tasks / Report** switcher replaces the two columns. See
