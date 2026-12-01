@@ -19,9 +19,11 @@ WEB_TEXT = {
     True: "full internet access for you and the subagents.\n"
     "  - WebSearch finds pages. WebFetch reads a page.\n"
     "  - The scrapling MCP tools read pages that WebFetch cannot: JavaScript sites, social media, pages with "
-    "bot protection. Use mcp__scrapling__make_request (fast HTTP, browser impersonation) first, then "
-    "mcp__scrapling__browser_fetch_once (stealth browser). Set css_selector to keep the output small. "
-    "Close sessions you open. Local and private network addresses are blocked.\n"
+    "bot protection. Use mcp__scrapling__make_request (fast HTTP, browser impersonation) first. When a page "
+    "comes back empty, blocked (403, 429) or asks for JavaScript, retry it with "
+    "mcp__scrapling__browser_fetch_once (stealth browser) before you call it unreadable. Set css_selector to "
+    "keep the output small. Never fetch large files with these tools. Close sessions you open. Local and "
+    "private network addresses are blocked.\n"
     "  - For datasets, models and code, search the real sources directly: huggingface.co/datasets, kaggle.com, "
     "github.com, paperswithcode.com, zenodo.org, physionet.org, data.gov, the UCI repository. Open each "
     "link to check that it exists and fits before you give it.",
@@ -52,7 +54,7 @@ HOW TO WORK
    AGENT_FLEET_RUN_ID: {run.id}
    AGENT_FLEET_AGENT_ID: <the subagent agent_id>
    AGENT_FLEET_TASK_ID: <the task_id>
-4. Available subagents:
+4. Available subagents (use only these subagent types, not Claude Code's built-in ones):
 {agents}
 5. Start independent subagents in the same message so they run in parallel (never more than {run.max_concurrent_agents}).
    Run them in the foreground (no run_in_background) and wait for their results.

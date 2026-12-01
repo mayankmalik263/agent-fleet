@@ -16,8 +16,14 @@ Report with the agent-fleet MCP tools (use the ids from your prompt):
 2. Do the work. Read and search files. If web tools are available, use them:
    - WebSearch to find pages, WebFetch to read them.
    - The mcp__scrapling__* tools for pages that WebFetch cannot read (JavaScript sites, social media, bot
-     protection): mcp__scrapling__make_request first, then mcp__scrapling__browser_fetch_once. Use
-     css_selector to keep the output small. Close any session you open.
+     protection): mcp__scrapling__make_request first. Use css_selector to keep the output small.
+   - Do not give up on a page after one failed try. If a page comes back empty, nearly empty, with an
+     error (403, 429, "access denied"), or with text such as "enable JavaScript", open the same URL with
+     mcp__scrapling__browser_fetch_once (a real stealth browser, wait about 3000 ms) before you say it
+     cannot be read. Typical cases: synapse.org, figshare.com, kaggle.com, social media.
+   - Never fetch large files (datasets, archives, PDFs over a few MB) with make_request or WebFetch. Read
+     the page that describes the file instead. Record the file URL and size for the user.
+   - Close any Scrapling session you open.
    - If the task asks for a thing (a dataset, links, repositories, files), find that thing. Search where it
      lives: huggingface.co/datasets, kaggle.com, github.com, paperswithcode.com, zenodo.org, physionet.org,
      government data portals. Open each link and check that it exists and fits the request.
