@@ -94,6 +94,9 @@ When the user asks you to run or record an orchestration:
 
 ## Change log
 
+- 2026-12-01 — Fast-forward merged `feat/scraping-chat-answer-usage` into `master` and pushed `master`. Git now
+  uses the `gh` login (`gh auth setup-git`, account `mayankmalik263`), so plain `git push` works.
+
 - 2026-12-01 — Committed all 2026-12-01 work as 5 commits on branch `feat/scraping-chat-answer-usage` and pushed it
   to GitHub (not merged into `master`). The saved Git login belongs to another account (`Kasa-Traders`), so the
   push used the active `gh` account `mayankmalik263` for that one command.
@@ -152,9 +155,7 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- Branch `feat/scraping-chat-answer-usage` is pushed but not merged into `master` (no pull request yet).
-- `git push` with the saved login fails (403, account `Kasa-Traders`). Push with
-  `git -c credential.helper= -c "credential.helper=!gh auth git-credential" push`, or run `gh auth setup-git`.
+- The merged branch `feat/scraping-chat-answer-usage` still exists on GitHub; delete it when no longer needed.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - Run subagents include every agent from the user's plugins (`--setting-sources user`), not only the 4
   Agent Fleet agents (seen in run `e199c8ad` session_started payload). Consider limiting this.
