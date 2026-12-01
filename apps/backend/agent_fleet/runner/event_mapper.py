@@ -66,6 +66,8 @@ class StreamState:
     parse_issues: int = 0
     unknown_types: dict[str, int] = field(default_factory=dict)
     mcp_status: str | None = None
+    # Set when the run reaches its optional usage limit: the reason shown to the user.
+    usage_limit_reached: str | None = None
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -166,7 +168,7 @@ class StreamMapper:
                 elif kind == "result":
                     self._result(session, run, message)
                 elif kind == "rate_limit_event":
-                    self._plan_usage(run, message)
+                    self._plan_usage(session, run, message)
                 elif kind in ("stream_event", "prompt_suggestion"):
                     return
                 else:
@@ -443,13 +445,34 @@ class StreamMapper:
                     )
 
     # ------------------------------------------------------------------ plan usage
-    def _plan_usage(self, run: Run, message: dict[str, Any]) -> None:
+    def _plan_usage(self, session: Session, run: Run, message: dict[str, Any]) -> None:
         """Keep the run's share of the Claude plan limit up to date (see plan_usage.py). No event: it
-        changes often, and the dashboard reads it from the run with the next snapshot."""
+        changes often, and the dashboard reads it from the run with the next snapshot.
+
+        When the run has a usage limit and reaches it, state.usage_limit_reached is set. The runner's
+        keep_going check then stops Claude Code (worker.py)."""
         current = run.usage_json or {}
         updated = update_plan_usage(current.get("plan_usage"), message.get("rate_limit_info"), utcnow().isoformat())
-        if updated is not None:
-            run.usage_json = {**current, "plan_usage": updated}  # a new dict, so SQLAlchemy sees the change
+        if updated is None:
+            return
+        run.usage_json = {**current, "plan_usage": updated}  # a new dict, so SQLAlchemy sees the change
+        limit = run.usage_limit_pct
+        five_hour = (updated.get("windows") or {}).get("five_hour") or {}
+        used_pct = round(float(five_hour.get("used") or 0.0) * 100)
+        if limit and used_pct >= limit and self.state.usage_limit_reached is None:
+            self.state.usage_limit_reached = (
+                f"Stopped at your usage limit: this run used about {used_pct}% of your 5-hour Claude limit "
+                f"(limit: {limit}%). Retry it without the limit to finish the work."
+            )
+            self._events(session).emit(
+                run,
+                EventType.EXECUTION_NOTICE,
+                self.state.usage_limit_reached,
+                source=EventSource.RUNNER,
+                agent_id=self.root_agent_id,
+                payload={"usage_limit_pct": limit, "used_pct": used_pct},
+                idempotency_key="runner:usage-limit-reached",
+            )
 
     # ------------------------------------------------------------------ result
     def _result(self, session: Session, run: Run, message: dict[str, Any]) -> None:

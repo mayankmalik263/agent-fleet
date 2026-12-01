@@ -71,6 +71,12 @@ def build_prompt(
 ) -> str:
     agents = "\n".join(f"   - {d.name} (model {d.model}): {d.description}" for d in defs.values())
     extra = DOWNLOAD_TEXT if run.web_access and run.permission_policy == PermissionPolicy.WORKSPACE_EDIT else ""
+    if run.usage_limit_pct:
+        extra += (
+            f"- usage limit: the user set a limit. This run is stopped when it has used about {run.usage_limit_pct}% "
+            "of their 5-hour Claude limit. Work efficiently: few subagents, short pages, no repeated searches. "
+            "Call complete_run with what you have before the work gets large.\n"
+        )
     return f"""You are the orchestrator of an Agent Fleet run. Agent Fleet shows this work live in a dashboard.
 
 RUN CONTEXT

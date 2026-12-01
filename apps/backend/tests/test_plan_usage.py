@@ -51,6 +51,42 @@ def test_odd_input_is_ignored_and_percent_values_are_scaled():
     assert legacy is not None and legacy["windows"]["five_hour"]["latest"] == pytest.approx(0.35)
 
 
+def test_runner_stops_a_run_at_its_usage_limit(session_factory, workspace_id, monkeypatch, client):
+    import time
+
+    from sqlalchemy import select
+
+    from agent_fleet.database import session_scope
+    from agent_fleet.models import RunEvent
+    from agent_fleet.runner.agent_defs import load_definitions
+    from agent_fleet.runner.prompt import build_prompt
+
+    monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "usage_limit")
+    run_id = queue_run(session_factory, workspace_id, usage_limit_pct=10)
+    with session_scope(session_factory) as s:
+        from agent_fleet.models import Run
+
+        assert "usage limit: the user set a limit" in build_prompt(s.get(Run, run_id), "root", load_definitions())
+    started = time.monotonic()
+    asyncio.run(claim_and_execute(make_runner(session_factory)))
+    assert time.monotonic() - started < 30  # stopped, not the 60 s sleep of the fake
+    run = get_run(session_factory, run_id)
+    assert run.status.value == "failed"
+    assert run.error_message.startswith("Stopped at your usage limit: this run used about 12% of your 5-hour")
+    with session_scope(session_factory) as s:
+        notices = s.scalars(
+            select(RunEvent).where(RunEvent.run_id == run_id, RunEvent.event_type == "execution.notice")
+        )
+        assert any("usage limit" in e.message for e in notices)
+
+    # Retry without the limit, or keep it.
+    kept = client.post(f"/api/v1/runs/{run_id}/retry", json={}).json()
+    removed = client.post(f"/api/v1/runs/{run_id}/retry", json={"remove_usage_limit": True}).json()
+    assert kept["usage_limit_pct"] == 10 and removed["usage_limit_pct"] is None
+    bad = client.post("/api/v1/runs", json={"task_description": "x", "usage_limit_pct": 0})
+    assert bad.status_code == 422
+
+
 def test_runner_records_plan_usage_and_keeps_it_after_the_result(session_factory, workspace_id, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "plan_usage")
     run_id = queue_run(session_factory, workspace_id)

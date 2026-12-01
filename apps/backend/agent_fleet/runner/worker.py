@@ -163,7 +163,7 @@ class Runner:
             outcome = await runtime.execute(
                 request,
                 on_message=lambda m: asyncio.to_thread(mapper.handle, m),
-                keep_going=lambda: asyncio.to_thread(self._keep_going, run_id),
+                keep_going=lambda: self._keep_going_checked(run_id, mapper),
             )
             await asyncio.to_thread(self._finish, run_id, outcome, mapper)
         except asyncio.CancelledError:
@@ -258,6 +258,12 @@ class Runner:
             )
             return request, root_id, {name: d.model for name, d in defs.items()}
 
+    async def _keep_going_checked(self, run_id: str, mapper: StreamMapper) -> bool:
+        """Stop when the run reached its optional usage limit, or when the lease says so."""
+        if mapper.state.usage_limit_reached:
+            return False
+        return await asyncio.to_thread(self._keep_going, run_id)
+
     def _keep_going(self, run_id: str) -> bool:
         assert self.runner_id
         with session_scope(self.factory) as s:
@@ -308,7 +314,9 @@ class Runner:
                         source=EventSource.RUNNER,
                     )
                 else:
-                    run.error_message = explain_failure(outcome, mapper.state.api_errors)
+                    run.error_message = mapper.state.usage_limit_reached or explain_failure(
+                        outcome, mapper.state.api_errors
+                    )
                     service.fail(run.id, run.error_message)
             elif run.status == RunStatus.COMPLETED and not outcome.success and not outcome.cancelled:
                 events.emit(

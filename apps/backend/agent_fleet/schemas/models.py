@@ -58,6 +58,12 @@ class RunCreate(BaseModel):
     max_concurrent_agents: int | None = Field(
         default=None, ge=1, le=20, description="Default: AGENT_FLEET_MAX_CONCURRENT_AGENTS"
     )
+    usage_limit_pct: int | None = Field(
+        default=None,
+        ge=1,
+        le=100,
+        description="Stop the run at this percent of the 5-hour Claude limit. None: no limit",
+    )
     confirm_workspace_edit: bool = Field(
         default=False, description="Needed for workspace_edit only when workspace_path names your own folder"
     )
@@ -81,6 +87,7 @@ class RunContinue(BaseModel):
 class RunRetry(BaseModel):
     task_id: str | None = Field(default=None, description="Retry only this task. Omit to retry the whole run.")
     web_access: bool | None = Field(default=None, description="Default: the value of the original run")
+    remove_usage_limit: bool = Field(default=False, description="Retry without the original run's usage limit")
 
 
 class RunRead(ORM):
@@ -100,6 +107,7 @@ class RunRead(ORM):
     web_access: bool
     retry_of_run_id: str | None
     continued_from_run_id: str | None = None
+    usage_limit_pct: int | None = None
     session_id: str | None
     started_at: datetime | None
     completed_at: datetime | None

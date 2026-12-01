@@ -272,6 +272,23 @@ async def main() -> None:
         rate(0.45, 1_800_000_000, 0.11)
         rate(0.02, 1_800_018_000, 0.12)  # new 5-hour window
         result("Done.")
+    elif SCENARIO == "usage_limit":
+        # The run passes a 10% limit and keeps working: the runner must stop it.
+        init()
+        for five in (0.40, 0.46, 0.52):
+            emit(
+                {
+                    "type": "rate_limit_event",
+                    "rate_limit_info": {
+                        "status": "allowed",
+                        "unifiedWindows": {"five_hour": {"utilization": five, "resetsAt": 1_800_000_000}},
+                    },
+                    "session_id": SESSION,
+                }
+            )
+            assistant([{"type": "text", "text": "Still searching."}])
+        time.sleep(60)
+        result("Should not be reached.")
     elif SCENARIO == "crash":
         init()
         sys.stderr.write("fatal: something broke\n")

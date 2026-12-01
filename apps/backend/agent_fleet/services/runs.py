@@ -60,6 +60,7 @@ class NewRun:
     web_access: bool | None = None
     retry_of_run_id: str | None = None
     continued_from_run_id: str | None = None
+    usage_limit_pct: int | None = None
 
 
 class RunService:
@@ -88,6 +89,8 @@ class RunService:
         )
         if not 1 <= max_agents <= 20:
             raise ValidationFailedError("max_concurrent_agents must be between 1 and 20")
+        if data.usage_limit_pct is not None and not 1 <= data.usage_limit_pct <= 100:
+            raise ValidationFailedError("usage_limit_pct must be between 1 and 100")
 
         workspace_path = resolve_workspace_path(data.workspace_path, settings)
         policy = data.permission_policy or settings.default_permission_policy
@@ -120,6 +123,7 @@ class RunService:
             web_access=settings.allow_web_tools if data.web_access is None else data.web_access,
             retry_of_run_id=data.retry_of_run_id,
             continued_from_run_id=data.continued_from_run_id,
+            usage_limit_pct=data.usage_limit_pct,
             session_id=_clean_text(data.session_id, "session_id", 64, required=False),
             started_at=None if runner_managed else now,
             attempt_count=0,
@@ -140,6 +144,7 @@ class RunService:
                 "web_access": run.web_access,
                 "retry_of_run_id": data.retry_of_run_id,
                 "continued_from_run_id": data.continued_from_run_id,
+                "usage_limit_pct": data.usage_limit_pct,
             },
         )
         if policy == PermissionPolicy.WORKSPACE_EDIT:
@@ -237,7 +242,13 @@ class RunService:
         self.close_tasks(run, "stopped because the run was cancelled")
         return run
 
-    def retry(self, run_id: str, task_id: str | None = None, web_access: bool | None = None) -> Run:
+    def retry(
+        self,
+        run_id: str,
+        task_id: str | None = None,
+        web_access: bool | None = None,
+        remove_usage_limit: bool = False,
+    ) -> Run:
         """Queue a new run that repeats a finished run, or only one of its tasks.
 
         A Claude Code session cannot continue after it ends, so a retry is always a new run. The new run
@@ -281,6 +292,7 @@ class RunService:
                 # The user confirmed the edit policy for the original run.
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,
+                usage_limit_pct=None if remove_usage_limit else old.usage_limit_pct,
                 retry_of_run_id=old.id,
             )
         )
@@ -316,6 +328,7 @@ class RunService:
                 # The same folder as the earlier run: its own folder, or one the user already confirmed.
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,
+                usage_limit_pct=old.usage_limit_pct,
                 continued_from_run_id=old.id,
             )
         )
