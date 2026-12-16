@@ -148,6 +148,10 @@ When the user asks you to run or record an orchestration:
   and the state machine did not allow awaiting_approval -> completed. Fixed in `core/state_machine.py`
   (test `test_run_completes_while_an_approval_waits`). The agents' work is real: slugify, 23 tests (all pass
   when run by hand), README section; uncommitted on `agent-fleet/9dc75965`.
+  Second real run `3d1bceb5` (word_count, `D:\Projects\af-coding-test2`, told not to commit) with the fixes:
+  plan (coder + tester) -> plan approved -> build on `agent-fleet/3d1bceb5` -> completed in about 2 minutes, 14
+  tests pass (checked by hand), each agent changed only its own folder, no command approval was needed, about
+  3% of the 5-hour limit.
 
 - 2026-12-16 — Wrote the plan for local coding mode (Opus plans and writes agent briefs, Sonnet builds,
   approvals in the dashboard, folder check, skills): `docs/plans/2026-12-16-local-coding-mode.md`. The user
@@ -221,14 +225,14 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- Local coding mode: test run `9dc75965` ended (no approvals answered; its changes stay uncommitted on
-  `agent-fleet/9dc75965` in `D:\Projects\af-coding-test`). Next: a new run with the fixes, where the user
-  answers the approvals. Not yet seen in a real run: an approved command, "Ask for changes", the designer
-  with skills, parallel coders. Auto mode does not let Claude approve agent commands.
+- Local coding mode: real run `3d1bceb5` completed end to end. Not yet seen in a real run: a command that the
+  user approves (for example the final commit), "Ask for changes", the designer with skills, parallel coders.
+  Auto mode does not let Claude approve agent commands; the user must do that test. The test projects
+  `D:\Projects\af-coding-test` and `af-coding-test2` hold uncommitted agent work on their run branches.
 - Coding mode runs project tests and builds with the user's rights; a malicious project can do harm.
 - The approvals banner showed "Denied in 61 min" for a 60-minute limit (browser and server clocks differ).
 - Branch `feat/local-coding-mode` is not merged or pushed. Merge only when the user asks.
-- Restart the API (`pnpm dev`) before the next coding run: it may still hold the older code.
+- The runner is stopped. Start everything with `pnpm dev` before the next run.
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).
