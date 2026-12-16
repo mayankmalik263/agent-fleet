@@ -141,6 +141,10 @@ When the user asks you to run or record an orchestration:
   Real run `9dc75965` in `D:\Projects\af-coding-test`: Opus planned 2 agents with 4-5k-character briefs
   (about 3% of the 5-hour limit); the build made the branch and stopped at 2 approval requests. Fixes from it:
   shell loops, build tools outside the project, here-document reason, Markdown underscores, step numbers.
+  Later in that run: nobody answered, so the coder's and tester's requests expired after 1 hour (works as
+  designed), and the orchestrator asked twice to commit untested code. The build prompt
+  (`runner/prompt.py`) now says: commit only after a real passing test run, once, and never repeat a waiting
+  or denied command.
 
 - 2026-12-16 — Wrote the plan for local coding mode (Opus plans and writes agent briefs, Sonnet builds,
   approvals in the dashboard, folder check, skills): `docs/plans/2026-12-16-local-coding-mode.md`. The user

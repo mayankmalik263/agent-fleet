@@ -478,3 +478,14 @@ def test_skills_plugin_copies_only_allowed_skills(db_url, monkeypatch, tmp_path)
         assert skills.build_plugin(tmp_path / "run2", []) == (None, [])
     finally:
         get_settings.cache_clear()
+
+
+def test_build_prompt_commits_only_after_passing_tests(coding_on, session_factory, workspace_id):
+    from agent_fleet.runner.prompt import build_build_prompt
+
+    run_id = coding_run(session_factory, workspace_id)
+    with session_scope(session_factory) as s:
+        prompt = build_build_prompt(s.get(Run, run_id), "root-id", [], resumed=True)
+    assert "Commit only when the tester reported a real, passing test run" in prompt
+    assert "Never send the same command again" in prompt
+    assert "Never push" in prompt

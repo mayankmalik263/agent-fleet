@@ -281,14 +281,18 @@ HOW TO RUN THE BUILD
    example results of earlier agents that it needs).
 2. Start independent agents in the same message (in the foreground). Follow the order of the steps.
 3. Some commands wait for the user's approval in the dashboard (Git changes, deleting files, unknown
-   commands). That is normal. A denied command is final: find another way or report it.
+   commands). That is normal: wait for the answer. Never send the same command again while it waits or after
+   it was denied. A denied command is final: find another way or report it.
 4. When the coders are done, run the tester. If tests fail, send the exact failures to the coder who owns
    the files (a new Agent call for that coder with the failure output) and run the tester again. At most 2
    fix rounds; then report what still fails.
 5. Run the reviewer last. It must check the acceptance checks, that no agent changed files it did not own,
    and the quality of the code.
-6. When the work is good, ask for the commit: run `git add -A` and then `git commit -m "<clear message>"`
-   yourself with Bash (the user approves each in the dashboard). Never push.
+6. Commit only when the tester reported a real, passing test run in this build (and the reviewer agrees).
+   If the tests did not run, failed, or a needed command was denied, do NOT commit: leave the changes
+   uncommitted on the branch and say so in final_summary. To commit, run `git add -A` and then
+   `git commit -m "<clear message>"` yourself with Bash, once (the user approves it in the dashboard). If the
+   user denies it, do not ask again. Never push.
 7. Finish with complete_run(run_id, final_summary). Write final_summary as a chat answer for the user:
    what was built or changed, the files, the commands and test results (real output only), the branch, and
    what is still open. Use fail_run only when nothing useful was done.
