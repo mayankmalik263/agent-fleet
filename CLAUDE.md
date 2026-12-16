@@ -221,6 +221,8 @@ When the user asks you to run or record an orchestration:
 - Coding mode runs project tests and builds with the user's rights; a malicious project can do harm.
 - The approvals banner showed "Denied in 61 min" for a 60-minute limit (browser and server clocks differ).
 - Branch `feat/local-coding-mode` is not merged or pushed. Merge only when the user asks.
+- The API and dashboard run in the app's browser pane, and the runner runs in the background, for run `9dc75965`.
+  Restart them to load the last fix commit (`b60f542`); the running build still uses the older command rules.
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).
