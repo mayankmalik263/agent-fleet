@@ -113,11 +113,16 @@ describe("New Run in coding mode", () => {
     expect(screen.getByText(/Tests run the project's own code/)).toBeInTheDocument();
 
     await user.click(screen.getByLabelText("I allow agents to edit files in this workspace."));
+    expect(screen.getByRole("radio", { name: /Decide for me/ })).toBeChecked();
+    expect(screen.getByText("Quick runs use Sonnet unless you pick a model here.")).toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: /Plan first/ }));
     await user.click(screen.getByRole("button", { name: "Start run" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(bodyOf(fetchMock, "/api/v1/runs")).toMatchObject({
       coding_mode: true,
-      orchestrator_model: "opus",
+      coding_size: "plan",
+      // Not picked by the user: the API chooses (Sonnet for quick runs, the default for planned runs).
+      orchestrator_model: null,
       max_concurrent_agents: 6,
       permission_policy: "workspace_edit",
       workspace_path: "D:\\code\\app",

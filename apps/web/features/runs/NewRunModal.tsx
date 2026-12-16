@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { Modal } from "@/components/ui/Modal";
 import { queryKeys, useAppConfig, useSystemStatus } from "@/hooks/queries";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import type { FolderCheck, ModelAlias, PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
+import type { CodingSize, FolderCheck, ModelAlias, PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
 import { FolderField } from "./FolderField";
 import { API_PROVIDER, RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
 
@@ -88,6 +88,12 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
   );
 }
 
+const CODING_SIZES: { value: CodingSize; label: string; text: string }[] = [
+  { value: "auto", label: "Decide for me", text: "Quick for a short, clear change; a plan for bigger work." },
+  { value: "quick", label: "Quick", text: "One Sonnet agent does it now. No plan to review. Uses the least of your limit." },
+  { value: "plan", label: "Plan first", text: "Opus reads the project and plans a team. You review the plan first." },
+];
+
 function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const ids = { title: useId(), desc: useId(), provider: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId(), limit: useId(), coding: useId() };
   const [title, setTitle] = useState("");
@@ -96,6 +102,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const config = useAppConfig();
   const localCoding = config.data?.local_coding === true;
   const [codingMode, setCodingMode] = useState(false);
+  const [codingSize, setCodingSize] = useState<CodingSize>("auto");
   const [folderCheck, setFolderCheck] = useState<FolderCheck | null>(null);
   const onFolderCheck = useCallback((check: FolderCheck | null) => setFolderCheck(check), []);
   // null: not chosen by the user yet, so the API's defaults apply when they arrive.
@@ -152,13 +159,15 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       task_description: description.trim(),
       execution_provider: "claude_code_local",
       workspace_path: workspacePath.trim() || null,
-      orchestrator_model: model,
+      // Coding runs without a picked model: the API uses Sonnet for quick runs and the default for planned runs.
+      orchestrator_model: coding && pickedModel === null ? null : model,
       permission_policy: coding ? "workspace_edit" : policy,
       max_concurrent_agents: maxAgents,
       confirm_workspace_edit: ownFolder && confirmEdit,
       web_access: webAccess,
       usage_limit_pct: usageLimit ? USAGE_LIMIT_PCT : null,
       coding_mode: coding,
+      ...(coding ? { coding_size: codingSize } : {}),
     });
   };
 
@@ -188,12 +197,39 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
               <Code2 aria-hidden size={13} className="text-primary" /> Coding mode (write code in my project folder)
             </span>
             <span className="block text-fg-2">
-              The orchestrator reads your project and plans the work. It writes a detailed brief for each agent (designer,
-              coders, tester). You review the plan first. Commands that change Git, delete files or send data wait for
-              your approval.
+              Agents change files in your project on a new Git branch. Commands that change Git, delete files or send
+              data wait for your approval.
             </span>
           </span>
         </label>
+      ) : null}
+      {coding ? (
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="mb-1 text-[12px] font-medium text-fg">How big is the job?</legend>
+          <div className="grid gap-1.5 sm:grid-cols-3">
+            {CODING_SIZES.map((size) => (
+              <label
+                key={size.value}
+                className={`flex cursor-pointer items-start gap-2 rounded-md border px-2.5 py-2 text-[12px] ${
+                  codingSize === size.value ? "border-primary/60 bg-primary/10" : "border-line-soft bg-panel-2/50"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="coding-size"
+                  className="mt-0.5"
+                  value={size.value}
+                  checked={codingSize === size.value}
+                  onChange={() => setCodingSize(size.value)}
+                />
+                <span>
+                  <span className="block font-medium text-fg">{size.label}</span>
+                  <span className="block text-fg-2">{size.text}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
       ) : null}
       <div role="group" aria-label="Starting points" className="flex flex-wrap items-center gap-1.5">
         <span className="text-[11px] text-fg-3">Start from:</span>
@@ -238,7 +274,11 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
             </option>
           </select>
         </Field>
-        <Field label="Model (orchestrator)" htmlFor={ids.model}>
+        <Field
+          label="Model (orchestrator)"
+          htmlFor={ids.model}
+          hint={coding && pickedModel === null ? "Quick runs use Sonnet unless you pick a model here." : undefined}
+        >
           <select id={ids.model} className="af-input" value={model} onChange={(e) => setModel(e.target.value as ModelAlias)}>
             <option value="opus">Opus (plans best, uses more of your limit)</option>
             <option value="sonnet">Sonnet</option>

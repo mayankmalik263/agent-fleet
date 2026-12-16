@@ -18,6 +18,7 @@ import type {
   RunFile,
   RunListItem,
   RunListParams,
+  RunLocation,
   RunRead,
   RunRetry,
   RunnerStatusResponse,
@@ -146,6 +147,9 @@ export const api = {
   runMessages: (id: string, query: { limit?: number; offset?: number; agent_id?: string } = {}) =>
     apiFetch<Page<MessageRead>>(`${v1}/runs/${encodeURIComponent(id)}/messages`, { query }),
   runFiles: (id: string) => apiFetch<RunFile[]>(`${v1}/runs/${encodeURIComponent(id)}/files`),
+  runLocation: (id: string) => apiFetch<RunLocation>(`${v1}/runs/${encodeURIComponent(id)}/location`),
+  openRunFolder: (id: string, target: "folder" | "briefs" = "folder") =>
+    apiFetch<null>(`${v1}/runs/${encodeURIComponent(id)}/open-folder`, { method: "POST", body: JSON.stringify({ target }) }),
   runApprovals: (id: string) => apiFetch<ApprovalRead[]>(`${v1}/runs/${encodeURIComponent(id)}/approvals`),
 
   // Local coding mode.

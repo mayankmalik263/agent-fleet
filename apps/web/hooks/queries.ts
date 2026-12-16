@@ -14,6 +14,7 @@ export const queryKeys = {
   messages: (runId: string) => ["messages", runId] as const,
   approvals: (runId: string) => ["approvals", runId] as const,
   files: (runId: string) => ["files", runId] as const,
+  location: (runId: string) => ["location", runId] as const,
   thread: (runId: string) => ["thread", runId] as const,
   config: ["config"] as const,
   plan: (runId: string) => ["plan", runId] as const,
@@ -41,6 +42,11 @@ export function useSnapshot(runId: string | null) {
 /** Files of a run. While the run works, the list refreshes every 5 seconds. */
 export function useRunFiles(runId: string, live: boolean) {
   return useQuery({ queryKey: queryKeys.files(runId), queryFn: () => api.runFiles(runId), refetchInterval: live ? 5_000 : false });
+}
+
+/** Where the run's files are: folder, Git branch and briefs folder. */
+export function useRunLocation(runId: string, live: boolean) {
+  return useQuery({ queryKey: queryKeys.location(runId), queryFn: () => api.runLocation(runId), refetchInterval: live ? 10_000 : false });
 }
 
 /** The conversation of a run (earlier runs first). Only runs that continue another run have one. */

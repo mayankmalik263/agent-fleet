@@ -72,7 +72,8 @@ export interface RunCreate {
   task_description: string;
   execution_provider: ProviderName;
   workspace_path?: string | null;
-  orchestrator_model: ModelAlias;
+  /** null: the API decides (the default model; Sonnet for a quick coding run). */
+  orchestrator_model: ModelAlias | null;
   permission_policy: PermissionPolicy;
   max_concurrent_agents: number;
   confirm_workspace_edit: boolean;
@@ -82,7 +83,11 @@ export interface RunCreate {
   usage_limit_pct?: number | null;
   /** Local coding mode: Opus plans, you review the plan, Sonnet agents build in your folder. */
   coding_mode?: boolean;
+  /** Coding runs: quick = one Sonnet agent, no planning step; plan = Opus plans agents first; auto = Agent Fleet picks. */
+  coding_size?: CodingSize;
 }
+
+export type CodingSize = "auto" | "quick" | "plan";
 
 /** Claude models a run can use as its orchestrator. */
 export type ModelAlias = "opus" | "sonnet" | "haiku";
@@ -95,6 +100,14 @@ export interface RunFile {
   path: string;
   size: number;
   modified_at: string;
+}
+
+/** Where a run's files are (GET /runs/{id}/location). */
+export interface RunLocation {
+  folder: string;
+  own_folder: boolean;
+  git_branch: string | null;
+  briefs_folder: string | null;
 }
 
 export interface RunContinue {
@@ -134,6 +147,8 @@ export interface RunRead {
   /** Local coding mode (plan review, approvals, Git branch). */
   coding_mode?: boolean;
   phase?: RunPhase | null;
+  /** A coding run without a planning step: one agent does the task. */
+  quick_run?: boolean;
   git_branch?: string | null;
   /** Seconds the run waited for your approvals (not counted toward the timeout). */
   paused_seconds?: number;

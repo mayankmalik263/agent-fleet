@@ -13,7 +13,8 @@ export function stepText(step: string): string {
 }
 
 /** Plain words for the phase of a coding run. */
-export function phaseLabel(run: Pick<RunRead, "phase" | "status">): string | null {
+export function phaseLabel(run: Pick<RunRead, "phase" | "status" | "quick_run">): string | null {
+  if (run.quick_run) return "Quick run: one agent does the task, without a planning step";
   switch (run.phase) {
     case "planning":
       return "Planning: the orchestrator reads your project and writes the plan";
@@ -104,6 +105,12 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
 
 /** The plan of a coding run. While the plan waits for review, it has "Approve" and "Ask for changes". */
 export function PlanReview({ run }: { run: RunRead }) {
+  // A quick run has no plan to review; the phase label above says so.
+  if (run.quick_run) return null;
+  return <PlanReviewSection run={run} />;
+}
+
+function PlanReviewSection({ run }: { run: RunRead }) {
   const reviewing = run.phase === "plan_review" && run.status === "awaiting_approval";
   const plan = usePlan(run.id, run.phase !== "planning" || reviewing);
   const queryClient = useQueryClient();

@@ -42,6 +42,12 @@
 
 ## Change log
 
+- 2026-12-16 — Token diet screens: New Run "How big is the job?" (Decide for me / Quick / Plan first; sends
+  `coding_size`, and `orchestrator_model: null` when the user did not pick a model), Panel D "Where your
+  files are" (`features/report/RunLocation.tsx`: folder, branch, briefs, Copy path, Open folder) and "Who
+  used the tokens" (`features/report/AgentTokens.tsx`), quick-run label instead of the plan view. Checks:
+  lint, typecheck, 83 tests, 4 browser tests, build; seen with real runs in the browser pane.
+
 - 2026-12-16 — Local coding mode screens: coding switch and folder field in New Run, approvals banner, plan view
   in Panel D, phase and Git branch in the run line, Opus in the model list (defaults from `/config`). Markdown
   no longer turns underscores inside words into italics. Tests: `tests/localCoding.test.tsx`, one more

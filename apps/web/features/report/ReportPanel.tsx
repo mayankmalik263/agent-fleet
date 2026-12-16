@@ -16,7 +16,9 @@ import type { AgentRead, RunRead, RunRetry, TaskRead } from "@/lib/types";
 import { ClaudeUsageText } from "../usage/ClaudeUsage";
 import { AssistantMessage, EarlierTurns, FollowUpBox, UserMessage } from "./Conversation";
 import { phaseLabel, PlanReview } from "./PlanReview";
+import { AgentTokens } from "./AgentTokens";
 import { RunFiles } from "./RunFiles";
+import { RunLocation } from "./RunLocation";
 
 export interface ReportPanelProps {
   run: RunRead;
@@ -78,7 +80,7 @@ function ReportBody({
   const limitStop = !!run.usage_limit_pct && /usage limit/i.test(run.error_message ?? "");
 
   let main;
-  if (!runEnded && run.coding_mode && run.phase !== "build") {
+  if (!runEnded && run.coding_mode && run.phase !== "build" && !run.quick_run) {
     // The plan section above says what happens; no answer is expected yet.
     main = null;
   } else if (!runEnded) {
@@ -128,8 +130,10 @@ function ReportBody({
       <AssistantMessage>
         {run.coding_mode ? <PlanReview run={run} /> : null}
         {main}
+        {run.source !== "claude_code" ? <RunLocation runId={run.id} live={!runEnded} /> : null}
         {run.source !== "claude_code" ? <RunFiles runId={run.id} live={!runEnded} /> : null}
         <TaskResults tasks={tasks} agents={agentById} />
+        <AgentTokens agents={agents} />
       </AssistantMessage>
       {composer && runEnded && run.source !== "claude_code" ? <FollowUpBox run={run} /> : null}
     </div>
