@@ -429,3 +429,33 @@ def test_api_config_folder_check_and_approvals(coding_on, client, session_factor
 
 def test_fake_cli_path_is_used():
     assert FAKE[0] == sys.executable and READY.ready
+
+
+# ---------------------------------------------------------------------- skills
+def test_skills_plugin_copies_only_allowed_skills(db_url, monkeypatch, tmp_path):
+    from agent_fleet.services import skills
+
+    skill_root = tmp_path / "skills"
+    for name in ("demo", "secret"):
+        (skill_root / name).mkdir(parents=True)
+        (skill_root / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: The {name} skill.\n---\nBody\n")
+    (skill_root / "demo" / "node_modules").mkdir()
+    (skill_root / "demo" / "node_modules" / "big.js").write_text("x")
+    monkeypatch.setenv("AGENT_FLEET_SKILL_DIRS", str(skill_root))
+    monkeypatch.setenv("AGENT_FLEET_ALLOWED_SKILLS", "demo,missing")
+    get_settings.cache_clear()
+    try:
+        assert [(s.name, s.description) for s in skills.available_skills()] == [("demo", "The demo skill.")]
+        assert skills.find_skill("../secret") is None
+        run_dir = tmp_path / "run"
+        plugin, problems = skills.build_plugin(run_dir, ["demo", "secret"])
+        assert plugin is not None and (plugin / "skills" / "demo" / "SKILL.md").is_file()
+        assert not (plugin / "skills" / "demo" / "node_modules").exists()
+        assert not (plugin / "skills" / "secret").exists()
+        assert any("secret" in p for p in problems)
+        manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        assert manifest["name"] == skills.PLUGIN_NAME
+        assert skills.qualified("demo") == "af-skills:demo"
+        assert skills.build_plugin(tmp_path / "run2", []) == (None, [])
+    finally:
+        get_settings.cache_clear()
