@@ -1,11 +1,12 @@
 "use client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Gauge, Globe } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { AlertTriangle, Code2, Gauge, Globe } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Modal } from "@/components/ui/Modal";
-import { queryKeys, useSystemStatus } from "@/hooks/queries";
+import { queryKeys, useAppConfig, useSystemStatus } from "@/hooks/queries";
 import { api, ApiError, errorMessage } from "@/lib/api";
-import type { PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
+import type { FolderCheck, ModelAlias, PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
+import { FolderField } from "./FolderField";
 import { API_PROVIDER, RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
 
 /** Ready-made task texts for common jobs. The [part in brackets] is selected so the user can type over it. */
@@ -42,6 +43,30 @@ export const STARTERS: { label: string; text: string }[] = [
   },
 ];
 
+/** Ready-made task texts for coding runs. */
+export const CODING_STARTERS: { label: string; text: string }[] = [
+  {
+    label: "Build a feature",
+    text:
+      "Add [the feature] to this project. Follow the existing code style, add tests for the new code and make sure all " +
+      "tests pass.",
+  },
+  {
+    label: "Fix a bug",
+    text: "Fix this bug: [what goes wrong and how to see it]. Find the cause, fix it, and add a test that fails before the fix.",
+  },
+  {
+    label: "Build a new app",
+    text:
+      "Build [the app] in this folder with [your stack]. It must [main features]. Make the UI clean and easy to use, add " +
+      "tests, and explain how to run it.",
+  },
+  {
+    label: "Improve the UI",
+    text: "Improve the design of [the page or screen]. Keep what works. Make it clear, consistent and responsive.",
+  },
+];
+
 /** The share of the 5-hour Claude limit that the optional usage limit allows. */
 export const USAGE_LIMIT_PCT = 10;
 
@@ -64,13 +89,21 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
 }
 
 function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
-  const ids = { title: useId(), desc: useId(), provider: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId(), limit: useId() };
+  const ids = { title: useId(), desc: useId(), provider: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId(), limit: useId(), coding: useId() };
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
-  const [model, setModel] = useState<"sonnet" | "haiku">("sonnet");
+  const config = useAppConfig();
+  const localCoding = config.data?.local_coding === true;
+  const [codingMode, setCodingMode] = useState(false);
+  const [folderCheck, setFolderCheck] = useState<FolderCheck | null>(null);
+  const onFolderCheck = useCallback((check: FolderCheck | null) => setFolderCheck(check), []);
+  // null: not chosen by the user yet, so the API's defaults apply when they arrive.
+  const [pickedModel, setModel] = useState<ModelAlias | null>(null);
+  const [pickedMaxAgents, setMaxAgents] = useState<number | null>(null);
+  const model: ModelAlias = pickedModel ?? config.data?.default_orchestrator_model ?? "sonnet";
+  const maxAgents = pickedMaxAgents ?? config.data?.max_concurrent_agents ?? 4;
   const [policy, setPolicy] = useState<PermissionPolicy>("workspace_edit");
-  const [maxAgents, setMaxAgents] = useState(4);
   const [confirmEdit, setConfirmEdit] = useState(false);
   const [webAccess, setWebAccess] = useState(true);
   // Optional and off by default: people who need the work done can let a run use as much as it needs.
@@ -100,11 +133,14 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
     },
   });
 
-  const workspaceEdit = policy === "workspace_edit";
+  const coding = localCoding && codingMode;
+  const workspaceEdit = coding || policy === "workspace_edit";
   // Without a path the run edits only its own empty folder, so no confirmation is needed.
   const ownFolder = workspaceEdit && workspacePath.trim() !== "";
   const missing: string[] = [];
   if (!description.trim()) missing.push("Enter a task description.");
+  if (coding && !workspacePath.trim()) missing.push("Enter the project folder for the coding run.");
+  if (workspacePath.trim() && folderCheck && !folderCheck.ok) missing.push("Pick a folder that Agent Fleet can access.");
   if (ownFolder && !confirmEdit) missing.push("Confirm that agents may edit files in your folder.");
   if (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 20) missing.push("Max concurrent agents must be 1 to 20.");
 
@@ -117,11 +153,12 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       execution_provider: "claude_code_local",
       workspace_path: workspacePath.trim() || null,
       orchestrator_model: model,
-      permission_policy: policy,
+      permission_policy: coding ? "workspace_edit" : policy,
       max_concurrent_agents: maxAgents,
       confirm_workspace_edit: ownFolder && confirmEdit,
       web_access: webAccess,
       usage_limit_pct: usageLimit ? USAGE_LIMIT_PCT : null,
+      coding_mode: coding,
     });
   };
 
@@ -134,9 +171,33 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       <Field label="Run title" htmlFor={ids.title} hint="Optional. The first line of the task is used when empty.">
         <input id={ids.title} data-autofocus className="af-input" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
       </Field>
+      {localCoding ? (
+        <label htmlFor={ids.coding} className="flex items-start gap-2 rounded-md border border-primary/40 bg-primary/10 px-3 py-2 text-[12px]">
+          <input
+            id={ids.coding}
+            type="checkbox"
+            className="mt-0.5"
+            checked={codingMode}
+            onChange={(e) => {
+              setCodingMode(e.target.checked);
+              setConfirmEdit(false);
+            }}
+          />
+          <span>
+            <span className="flex items-center gap-1.5 font-medium text-fg">
+              <Code2 aria-hidden size={13} className="text-primary" /> Coding mode (write code in my project folder)
+            </span>
+            <span className="block text-fg-2">
+              The orchestrator reads your project and plans the work. It writes a detailed brief for each agent (designer,
+              coders, tester). You review the plan first. Commands that change Git, delete files or send data wait for
+              your approval.
+            </span>
+          </span>
+        </label>
+      ) : null}
       <div role="group" aria-label="Starting points" className="flex flex-wrap items-center gap-1.5">
         <span className="text-[11px] text-fg-3">Start from:</span>
-        {STARTERS.map((s) => (
+        {(coding ? CODING_STARTERS : STARTERS).map((s) => (
           <button
             key={s.label}
             type="button"
@@ -178,7 +239,8 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
           </select>
         </Field>
         <Field label="Model (orchestrator)" htmlFor={ids.model}>
-          <select id={ids.model} className="af-input" value={model} onChange={(e) => setModel(e.target.value as "sonnet" | "haiku")}>
+          <select id={ids.model} className="af-input" value={model} onChange={(e) => setModel(e.target.value as ModelAlias)}>
+            <option value="opus">Opus (plans best, uses more of your limit)</option>
             <option value="sonnet">Sonnet</option>
             <option value="haiku">Haiku</option>
           </select>
@@ -187,7 +249,8 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
           <select
             id={ids.policy}
             className="af-input"
-            value={policy}
+            disabled={coding}
+            value={coding ? "workspace_edit" : policy}
             onChange={(e) => {
               setPolicy(e.target.value as PermissionPolicy);
               setConfirmEdit(false);
@@ -210,19 +273,23 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
         </Field>
       </div>
       <Field
-        label="Workspace path (optional)"
+        label={coding ? "Project folder" : "Workspace path (optional)"}
         htmlFor={ids.path}
-        hint="A folder that the API allows. Agents work inside this folder. Leave it empty to give the run its own new folder."
+        hint={
+          coding
+            ? "Type the full path of your project. Agents read and change files only inside this folder."
+            : "Agents work inside this folder. Leave it empty to give the run its own new folder."
+        }
       >
-        <input
+        <FolderField
           id={ids.path}
-          className="af-input af-mono"
           value={workspacePath}
-          onChange={(e) => {
-            setWorkspacePath(e.target.value);
+          showGit={coding}
+          onCheck={onFolderCheck}
+          onChange={(path) => {
+            setWorkspacePath(path);
             setConfirmEdit(false);
           }}
-          placeholder={"D:\\projects\\my-repo"}
         />
       </Field>
 
@@ -263,7 +330,15 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
             <AlertTriangle aria-hidden size={14} className="text-orange" />
             Workspace edit lets agents change files in the workspace path.
           </p>
-          <p className="mt-1 text-fg-2">Claude Code runs with accept-edits mode and a command allowlist. Destructive commands are denied. Review changes with version control.</p>
+          {coding ? (
+            <p className="mt-1 text-fg-2">
+              Agents install packages and run builds and tests without asking. Tests run the project&apos;s own code on your
+              computer, so use coding mode only for projects you trust. Git changes, deletes and data uploads wait for your
+              approval. git push is never allowed.
+            </p>
+          ) : (
+            <p className="mt-1 text-fg-2">Claude Code runs with accept-edits mode and a command allowlist. Destructive commands are denied. Review changes with version control.</p>
+          )}
           <label htmlFor={ids.confirm} className="mt-2 flex items-center gap-2 text-fg">
             <input id={ids.confirm} type="checkbox" checked={confirmEdit} onChange={(e) => setConfirmEdit(e.target.checked)} />
             I allow agents to edit files in this workspace.

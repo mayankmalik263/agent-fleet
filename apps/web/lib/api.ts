@@ -2,6 +2,9 @@
 import { apiBaseUrl } from "./config";
 import type {
   AgentDetails,
+  AppConfig,
+  FolderCheck,
+  PlanRead,
   AgentRead,
   ApprovalRead,
   ErrorBody,
@@ -144,6 +147,35 @@ export const api = {
     apiFetch<Page<MessageRead>>(`${v1}/runs/${encodeURIComponent(id)}/messages`, { query }),
   runFiles: (id: string) => apiFetch<RunFile[]>(`${v1}/runs/${encodeURIComponent(id)}/files`),
   runApprovals: (id: string) => apiFetch<ApprovalRead[]>(`${v1}/runs/${encodeURIComponent(id)}/approvals`),
+
+  // Local coding mode.
+  config: () => apiFetch<AppConfig>(`${v1}/config`),
+  checkFolder: (path: string) =>
+    apiFetch<FolderCheck>(`${v1}/workspace/check`, { method: "POST", body: JSON.stringify({ path }) }),
+  gitInit: (path: string) =>
+    apiFetch<FolderCheck>(`${v1}/workspace/git-init`, { method: "POST", body: JSON.stringify({ path }) }),
+  recentFolders: () => apiFetch<string[]>(`${v1}/workspace/recent`),
+  plan: (id: string) => apiFetch<PlanRead>(`${v1}/runs/${encodeURIComponent(id)}/plan`),
+  approvePlan: (id: string) =>
+    apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/approve`, { method: "POST" }),
+  revisePlan: (id: string, message: string) =>
+    apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/revise`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }),
+  copyBriefs: (id: string) =>
+    apiFetch<{ path: string }>(`${v1}/runs/${encodeURIComponent(id)}/plan/copy-briefs`, { method: "POST" }),
+  saveAgent: (id: string, name: string) =>
+    apiFetch<{ path: string }>(
+      `${v1}/runs/${encodeURIComponent(id)}/agents/${encodeURIComponent(name)}/save`,
+      { method: "POST" },
+    ),
+  pendingApprovals: () => apiFetch<ApprovalRead[]>(`${v1}/approvals/pending`),
+  decideApproval: (id: string, approve: boolean, note?: string) =>
+    apiFetch<ApprovalRead>(`${v1}/approvals/${encodeURIComponent(id)}/${approve ? "approve" : "deny"}`, {
+      method: "POST",
+      body: JSON.stringify({ note: note || null }),
+    }),
 
   agentDetails: (id: string) => apiFetch<AgentDetails>(`${v1}/agents/${encodeURIComponent(id)}`),
   getTask: (id: string) => apiFetch<TaskRead>(`${v1}/tasks/${encodeURIComponent(id)}`),

@@ -4,6 +4,7 @@ import "@xyflow/react/dist/style.css";
 import type { Metadata, Viewport } from "next";
 import { Suspense, type ReactNode } from "react";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { ApprovalsBanner } from "@/features/approvals/ApprovalsBanner";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Sidebar />
             </Suspense>
             <main id="main" className="flex min-w-0 flex-1 flex-col md:overflow-y-auto">
+              <ApprovalsBanner />
               {children}
             </main>
           </div>

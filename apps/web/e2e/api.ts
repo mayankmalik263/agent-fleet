@@ -38,7 +38,7 @@ export interface ApiLog {
 }
 
 /** Answer all API calls of the page. Returns the POST bodies that the page sent. */
-export async function mockApi(page: Page, run: RunRead = finishedRun): Promise<ApiLog> {
+export async function mockApi(page: Page, run: RunRead = finishedRun, extra: Record<string, unknown> = {}): Promise<ApiLog> {
   const log: ApiLog = { posts: [] };
   const status = makeSystemStatus();
   status.providers = status.providers.map((p) =>
@@ -54,6 +54,7 @@ export async function mockApi(page: Page, run: RunRead = finishedRun): Promise<A
     [`GET /api/v1/runs/${RUN_ID}/thread`]: [run],
     "GET /api/v1/system/status": status,
     "GET /api/v1/overview": { runs: 1 },
+    ...extra,
   };
   await page.route(`${API}/**`, async (route) => {
     const request: Request = route.request();
@@ -65,6 +66,9 @@ export async function mockApi(page: Page, run: RunRead = finishedRun): Promise<A
     const key = `${request.method()} ${url.pathname}`;
     if (request.method() === "POST") {
       log.posts.push({ path: url.pathname, body: request.postDataJSON() });
+      if (key in extra) {
+        return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify(extra[key]) });
+      }
       const created = makeRun({ id: "run-new", status: "queued", task_description: String((request.postDataJSON() ?? {}).message ?? "") });
       return route.fulfill({ status: 201, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify(created) });
     }

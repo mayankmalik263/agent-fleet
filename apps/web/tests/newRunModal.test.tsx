@@ -14,7 +14,7 @@ function renderModal(routes: Record<string, unknown>) {
 }
 
 const postBody = (fetchMock: ReturnType<typeof mockFetch>) => {
-  const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+  const call = fetchMock.mock.calls.find(([input, init]) => init?.method === "POST" && String(input).includes("/api/v1/runs"));
   return call ? JSON.parse(String(call[1]?.body)) : null;
 };
 
@@ -48,6 +48,7 @@ describe("New Run modal", () => {
       confirm_workspace_edit: false,
       web_access: true,
       usage_limit_pct: null,
+      coding_mode: false,
     });
   });
 
