@@ -10,6 +10,7 @@ Scope rules:
   touch only that run and cannot create new runs (this prevents runaway recursive runs).
 """
 
+import json
 import logging
 import os
 import sys
@@ -20,6 +21,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Literal, ParamSpec, TypeVar
 
+import anyio
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel
@@ -28,6 +30,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from ..core.config import get_settings
 from ..core.enums import (
     AgentStatus,
+    ApprovalStatus,
     EventSource,
     MessageType,
     PermissionPolicy,
@@ -37,16 +40,22 @@ from ..core.enums import (
 )
 from ..core.errors import AgentFleetError
 from ..core.logging import configure_logging
+from ..core.state_machine import RUN_TERMINAL
+from ..core.time import utcnow
 from ..database import get_session_factory, session_scope
 from ..database.migrate import upgrade
 from ..integrations import graphify
-from ..models import LOCAL_WORKSPACE_ID
+from ..models import LOCAL_WORKSPACE_ID, ApprovalRequest, Run
 from ..repositories import scoped
+from ..runner.commands import Decision, decide_tool_use, summarize_tool_use
 from ..schemas import AgentDetails, EventRead, RunSnapshot, TaskRead
 from ..services.agents import AgentService
+from ..services.approvals import ApprovalService
 from ..services.messages import MessageService
+from ..services.plans import PlanService
 from ..services.runs import NewRun, RunService
 from ..services.tasks import TaskService
+from ..services.workspace_paths import run_folder
 
 log = logging.getLogger("agent_fleet.mcp")
 
@@ -318,7 +327,137 @@ def build_server(ctx: ToolContext) -> MCPServer:
         except (ValueError, RuntimeError) as exc:
             raise ToolError(f"unavailable: {exc}") from exc
 
+    # ------------------------------------------------------------------ local coding mode
+    @mcp.tool()
+    @_tool_errors
+    def define_agent(
+        run_id: str,
+        name: str,
+        base_role: str,
+        model: Literal["sonnet", "haiku"],
+        description: str,
+        brief_markdown: str,
+        owned_files: list[str] | None = None,
+        tools: list[str] | None = None,
+        skills: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Planning phase of a coding run: plan one agent for the build phase. Call again with the same
+        name to change it. base_role: a fixed role (designer, coder, tester, reviewer, researcher, analyst,
+        executor) or "custom" for a new kind of agent (then give tools). model: sonnet or haiku (never opus).
+        brief_markdown: the agent's complete, detailed instructions (Markdown, at least 1200 characters, with
+        the sections Goal, Project context, Files you own, Steps, Commands, Acceptance checks, Report, When
+        blocked). owned_files: files or folders that only this agent may edit (required for coders).
+        skills: names from the allowed skills list in your prompt."""
+        with ctx.session() as s:
+            spec = PlanService(s, ctx.workspace_id, src).define_agent(
+                ctx.check_run(run_id), name, base_role, model, description, brief_markdown, owned_files, tools, skills
+            )
+            return {"name": spec.name, "base_role": spec.base_role, "model": spec.model, "brief_path": spec.brief_path}
+
+    @mcp.tool()
+    @_tool_errors
+    def remove_agent(run_id: str, name: str) -> dict[str, str]:
+        """Planning phase of a coding run: remove a planned agent."""
+        with ctx.session() as s:
+            PlanService(s, ctx.workspace_id, src).remove_agent(ctx.check_run(run_id), name)
+            return {"removed": name}
+
+    @mcp.tool()
+    @_tool_errors
+    def propose_plan(run_id: str, summary: str, steps: list[str]) -> dict[str, Any]:
+        """Planning phase of a coding run: give the plan to the user for review. Define all agents first.
+        After this call, stop: end your turn with a short note. The user approves the plan or asks for
+        changes; the build phase starts only after approval."""
+        with ctx.session() as s:
+            run = PlanService(s, ctx.workspace_id, src).propose(ctx.check_run(run_id), summary, steps)
+            return {"status": "waiting_for_user_review", "phase": run.phase}
+
+    @mcp.tool(structured_output=False)
+    async def approve_tool_use(tool_name: str, input: dict[str, Any], tool_use_id: str | None = None) -> str:
+        """Internal: Claude Code calls this tool to decide permission prompts of a coding run. Agents must
+        not call it."""
+        run_id = ctx.bound_run_id
+        if not run_id:
+            return json.dumps({"behavior": "deny", "message": "Agent Fleet: no run is bound to this session."})
+        try:
+            decision, approval_id = await anyio.to_thread.run_sync(
+                _decide_and_request, ctx, run_id, tool_name, input, tool_use_id
+            )
+        except Exception as exc:  # never leave Claude Code without an answer
+            log.exception("approve_tool_use failed")
+            return json.dumps({"behavior": "deny", "message": f"Agent Fleet could not check this call: {exc}"})
+        if decision.action == "allow":
+            updated = dict(input)
+            if tool_name == "Bash" and decision.command:
+                updated["command"] = decision.command
+            return json.dumps({"behavior": "allow", "updatedInput": updated})
+        if decision.action == "deny":
+            return json.dumps({"behavior": "deny", "message": f"Blocked by Agent Fleet: {decision.reason}."})
+        assert approval_id is not None
+        while True:
+            await anyio.sleep(1.0)
+            status, note, expired = await anyio.to_thread.run_sync(_poll_approval, ctx, approval_id)
+            if status == ApprovalStatus.APPROVED:
+                return json.dumps({"behavior": "allow", "updatedInput": dict(input)})
+            if status == ApprovalStatus.REJECTED:
+                if expired:
+                    text = "No answer from the user within the time limit, so this was denied."
+                else:
+                    text = "The user denied this."
+                if note:
+                    text += f" The user's note: {note}"
+                return json.dumps({"behavior": "deny", "message": text + " Do not try to work around it."})
+
     return mcp
+
+
+def _decide_and_request(
+    ctx: "ToolContext", run_id: str, tool_name: str, tool_input: dict[str, Any], tool_use_id: str | None
+) -> tuple[Decision, str | None]:
+    """Decide a tool call. For "ask", create the approval request. Runs in a worker thread."""
+    settings = get_settings()
+    with ctx.session() as s:
+        run = s.get(Run, run_id)
+        if run is None or run.status in RUN_TERMINAL:
+            return Decision("deny", "the run has ended"), None
+        root = run_folder(run.workspace_path, run.id, settings)
+        run_dir = settings.data_dir / "runs" / run.id
+        snapshot = None
+        snapshot_file = run_dir / "scripts_snapshot.json"
+        if snapshot_file.is_file():
+            try:
+                snapshot = json.loads(snapshot_file.read_text(encoding="utf-8"))
+            except ValueError:
+                snapshot = None
+        decision = decide_tool_use(tool_name, tool_input, root, snapshot, extra_read_dirs=[run_dir])
+        if decision.action != "ask":
+            return decision, None
+        approval = ApprovalService(s, ctx.workspace_id, EventSource.MCP).request(
+            run.id,
+            tool_name,
+            tool_input,
+            summarize_tool_use(tool_name, tool_input),
+            decision.reason,
+            tool_use_id,
+        )
+        return decision, approval.id
+
+
+def _poll_approval(ctx: "ToolContext", approval_id: str) -> tuple[ApprovalStatus, str | None, bool]:
+    """Status of an approval. Expires it (denied) when the time is over or the run has ended."""
+    with ctx.session() as s:
+        approval = s.get(ApprovalRequest, approval_id, populate_existing=True)
+        if approval is None:
+            return ApprovalStatus.REJECTED, None, False
+        if approval.status != ApprovalStatus.PENDING:
+            return approval.status, approval.decision_note, approval.decision_note == "No answer in time"
+        run = s.get(Run, approval.run_id, populate_existing=True)
+        if run is None or run.status in RUN_TERMINAL:
+            return ApprovalStatus.REJECTED, "The run ended", False
+        if approval.expires_at is not None and utcnow() >= approval.expires_at:
+            ApprovalService(s, ctx.workspace_id, EventSource.MCP).decide(approval.id, False, expired=True)
+            return ApprovalStatus.REJECTED, None, True
+        return ApprovalStatus.PENDING, None, False
 
 
 def context_from_env() -> ToolContext:

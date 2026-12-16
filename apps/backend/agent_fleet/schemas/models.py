@@ -51,7 +51,13 @@ class RunCreate(BaseModel):
     task_description: str = Field(min_length=1, max_length=20_000)
     execution_provider: ProviderName = ProviderName.CLAUDE_CODE_LOCAL
     workspace_path: str | None = Field(default=None, max_length=1_000)
-    orchestrator_model: Literal["sonnet", "haiku"] = "sonnet"
+    orchestrator_model: Literal["opus", "sonnet", "haiku"] | None = Field(
+        default=None, description="Default: AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL"
+    )
+    coding_mode: bool = Field(
+        default=False,
+        description="Local coding mode: plan, your approval, then build. Needs AGENT_FLEET_LOCAL_CODING=true",
+    )
     permission_policy: PermissionPolicy | None = Field(
         default=None, description="Default: AGENT_FLEET_DEFAULT_PERMISSION_POLICY (workspace_edit)"
     )
@@ -108,6 +114,10 @@ class RunRead(ORM):
     retry_of_run_id: str | None
     continued_from_run_id: str | None = None
     usage_limit_pct: int | None = None
+    coding_mode: bool = False
+    phase: str | None = None
+    git_branch: str | None = None
+    paused_seconds: int = 0
     session_id: str | None
     started_at: datetime | None
     completed_at: datetime | None
@@ -213,6 +223,67 @@ class ApprovalRead(ORM):
     status: ApprovalStatus
     created_at: datetime
     resolved_at: datetime | None
+    tool_name: str | None = None
+    tool_input_json: dict[str, Any] | None = None
+    agent_name: str | None = None
+    reason: str | None = None
+    expires_at: datetime | None = None
+    decision_note: str | None = None
+
+
+class ApprovalDecision(BaseModel):
+    note: str | None = Field(default=None, max_length=2_000, description="Optional note for the agent")
+
+
+class PlanRevise(BaseModel):
+    message: str = Field(min_length=1, max_length=5_000, description="What the orchestrator must change")
+
+
+class AgentSpecRead(ORM):
+    id: str
+    run_id: str
+    name: str
+    base_role: str
+    model: str
+    description: str
+    tools: list[str] | None
+    skills: list[str]
+    owned_files: list[str]
+    created_at: datetime
+    brief_markdown: str = ""
+
+
+class PlanRead(BaseModel):
+    run_id: str
+    phase: str | None
+    status: RunStatus
+    summary: str | None
+    steps: list[str]
+    revisions: list[dict[str, Any]]
+    agents: list[AgentSpecRead]
+    git_branch: str | None
+
+
+class FolderCheckRequest(BaseModel):
+    path: str = Field(max_length=1_000)
+
+
+class FolderCheckRead(BaseModel):
+    ok: bool
+    path: str
+    reason: str
+    is_git: bool
+    branch: str | None
+    has_uncommitted_changes: bool
+
+
+class AppConfigRead(BaseModel):
+    local_coding: bool
+    default_orchestrator_model: str
+    max_concurrent_agents: int
+    run_timeout_seconds: int
+    approval_timeout_seconds: int
+    allowed_skills: list[str]
 
 
 class HierarchyNode(BaseModel):

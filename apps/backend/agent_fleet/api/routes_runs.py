@@ -40,6 +40,7 @@ def create_run(body: RunCreate, db: WriteDB, workspace_id: WorkspaceId) -> Run:
             provider=body.execution_provider,
             workspace_path=body.workspace_path,
             orchestrator_model=body.orchestrator_model,
+            coding_mode=body.coding_mode,
             permission_policy=body.permission_policy,
             max_concurrent_agents=body.max_concurrent_agents,
             confirm_workspace_edit=body.confirm_workspace_edit,

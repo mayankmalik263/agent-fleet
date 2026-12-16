@@ -37,6 +37,13 @@ class ExecutionRequest:
     timeout_seconds: int
     max_concurrent_agents: int
     web_access: bool = False
+    # Local coding mode.
+    coding_build: bool = False  # build phase: approval tool, wider tools, skills
+    resume_session_id: str | None = None  # continue the planning session (--resume)
+    plugin_dir: Path | None = None  # the run's skills plugin (--plugin-dir)
+    add_dirs: list[Path] = field(default_factory=list)  # more folders the agents may read (--add-dir)
+    # Seconds the run waited for the user's approvals; they do not count toward the timeout.
+    paused_seconds: Callable[[], float] | None = None
 
 
 @dataclass

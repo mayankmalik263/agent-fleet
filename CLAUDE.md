@@ -114,6 +114,10 @@ When the user asks you to run or record an orchestration:
 
 ## Change log
 
+- 2026-12-16 — Wrote the plan for local coding mode (Opus plans and writes agent briefs, Sonnet builds,
+  approvals in the dashboard, folder check, skills): `docs/plans/2026-12-16-local-coding-mode.md`. The user
+  answered 24 design questions; the answers are in the plan. No code change yet. Waiting for approval.
+
 - 2026-12-01 — Six improvements, 15 commits: own agents only (`--setting-sources ""`), Scrapling stealth-browser
   retry rule, `download_file` tool and run files API + list, follow-ups (`/continue`, `/thread`, migration 0003),
   optional usage limit (migration 0004, New Run switch, "Retry without the limit"), Simple view (default) and
@@ -182,6 +186,9 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
+- Local coding mode plan (`docs/plans/2026-12-16-local-coding-mode.md`) waits for the user's approval.
+  Step 0 must first confirm 4 Claude Code behaviours (permission prompt tool in -p mode, --resume with new
+  --agents, --plugin-dir skills with empty setting sources, the opus alias).
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).

@@ -3,7 +3,7 @@
 quoting limits). It gives Claude Code the run context and the Agent Fleet reporting rules."""
 
 from ..core.enums import PermissionPolicy
-from ..models import Run
+from ..models import Run, RunAgentSpec
 from .agent_defs import AgentDefinition
 
 POLICY_TEXT = {
@@ -123,4 +123,174 @@ Do not call create_run. Do not put secrets or hidden reasoning in tool arguments
 
 TASK:
 {run.task_description}
+"""
+
+
+# ---------------------------------------------------------------------- local coding mode
+BRIEF_TEMPLATE = """# Goal
+What this agent must achieve, and why it matters for the user's task.
+
+# Project context
+Stack, versions, folder layout, conventions, the important files to read first (with paths), and the
+decisions already made. Assume the agent knows nothing about the project.
+
+# Files you own / must not touch
+The exact files or folders that only this agent may edit or create. Then the files it must not touch.
+
+# Steps
+Numbered steps, one action each, in order. Name functions, components, routes and data shapes exactly.
+
+# Commands
+The commands to run (install, build, lint, tests) and what a good result looks like.
+
+# Acceptance checks
+How the agent (and the tester) knows the work is done: concrete, checkable statements.
+
+# Report
+What to put in submit_task_result (changed_files, tests with real output, limitations).
+
+# When blocked
+What to do when something is missing, a command is denied, or a file belongs to another agent."""
+
+
+def _skills_text(skills: list[tuple[str, str]]) -> str:
+    if not skills:
+        return "No skills are allowed for this run (AGENT_FLEET_ALLOWED_SKILLS is empty). Leave skills empty."
+    lines = "\n".join(f"   - {name}: {description or '(no description)'}" for name, description in skills)
+    return (
+        "Skills the user allows (give each agent the skills that fit its work, for example the design skills to\n"
+        "   the designer and to coders who build UI; give none when none fit):\n" + lines
+    )
+
+
+def build_planning_prompt(
+    run: Run,
+    root_agent_id: str,
+    defs: dict[str, AgentDefinition],
+    skills: list[tuple[str, str]],
+    earlier: list[Run] | None = None,
+) -> str:
+    roles = "\n".join(f"   - {d.name} (model {d.model}): {d.description}" for d in defs.values())
+    folder = run.workspace_path or "the run's own new folder (empty: the user wants something new)"
+    return f"""You are the orchestrator of an Agent Fleet CODING run. This is the PLANNING PHASE.
+
+RUN CONTEXT
+- run_id: {run.id}
+- your agent_id: {root_agent_id} (registered as "orchestrator", model {run.orchestrator_model})
+- project folder (your working directory): {folder}
+- in this phase you can only READ: Read, Grep, Glob{", WebSearch, WebFetch" if run.web_access else ""}. You may
+  start the read-only researcher or analyst subagents to explore a large project or the web.
+- in the build phase at most {run.max_concurrent_agents} agents work at the same time.
+
+WHAT HAPPENS
+1. Now: you study the project and the task, and you plan the work and the agents.
+2. Then: the user reviews your plan, every agent and every brief in the dashboard. They approve it or ask
+   for changes.
+3. After approval: the build phase continues THIS conversation. The agents you define become subagents,
+   and you start them. Agent Fleet makes a Git branch first (when the folder is a Git repository).
+
+YOUR JOB IN THIS PHASE
+1. Read the project well: README, package files, the folder layout, the code that the task touches, the
+   existing tests, and how to build and test it. Find out what the user really wants to get.
+2. Split the work into tasks. Decide which tasks can run in parallel and which depend on others.
+3. Plan the agents with define_agent(run_id, name, base_role, model, description, brief_markdown,
+   owned_files, tools, skills). One call per agent instance (for example coder-api and coder-ui).
+   - Fixed roles you can use as base_role:
+{roles}
+   - If no fixed role fits a job, use base_role "custom" and give it a tools list. Then the brief must
+     define the role completely.
+   - model: sonnet for designer, coders, tester, reviewer and custom builders; haiku for research, analysis
+     and very small tasks. NEVER opus.
+   - owned_files: give every file or folder to ONE writing agent only. Agent Fleet refuses overlaps. Tell
+     each agent exactly which files it owns and which it must not touch.
+   - Plan a tester (runs and writes tests) and a reviewer (checks the work at the end).
+   - {_skills_text(skills)}
+4. THE BRIEFS ARE THE MOST IMPORTANT PART. The Sonnet agents know nothing except their brief. Each brief
+   must be detailed, deep and exact, so that the agent can do its work without guessing. Use real paths,
+   names, data shapes, commands and expected results from the project. Use this structure (Markdown
+   headings; Agent Fleet refuses a brief without them or shorter than 1200 characters):
+{BRIEF_TEMPLATE}
+5. Call propose_plan(run_id, summary, steps): the summary says what will be built and how; the steps list
+   the order of work, which agents run in parallel, and the checks at the end.
+6. Then STOP. End your turn with one short line. Do not call complete_run. Do not start the build agents.
+If the task needs no code changes at all (for example a question about the project), answer it and call
+complete_run(run_id, final_summary) instead of planning.
+Do not put secrets or hidden reasoning in tool arguments.
+
+{conversation_text(earlier or [])}TASK TITLE: {run.title}
+
+TASK:
+{run.task_description}
+"""
+
+
+def build_revision_prompt(run: Run, message: str) -> str:
+    return f"""The user reviewed your plan and asks for changes. You are still in the PLANNING PHASE of run {run.id}.
+
+THE USER'S MESSAGE:
+{message}
+
+Change the plan: call define_agent again for each agent that changes (same name replaces it), remove_agent
+for agents that are no longer needed, and then propose_plan again with the full new summary and steps.
+Then STOP and end your turn with one short line.
+"""
+
+
+def build_build_prompt(run: Run, root_agent_id: str, specs: list[RunAgentSpec], resumed: bool) -> str:
+    plan = run.plan_json or {}
+    steps = "\n".join(f"{i}. {step}" for i, step in enumerate(plan.get("steps") or [], start=1))
+    agents = "\n".join(
+        f"   - {s.name} (base {s.base_role}, model {s.model}{', skills: ' + ', '.join(s.skills) if s.skills else ''}): "
+        f"{s.description}"
+        for s in specs
+    )
+    context = (
+        "You planned this work earlier in this conversation."
+        if resumed
+        else "The earlier planning conversation is not available, so here is the approved plan."
+    )
+    branch = (
+        f"Agent Fleet made the Git branch {run.git_branch}. All work happens on it."
+        if run.git_branch
+        else "The folder is not a Git repository, so changes cannot be undone with Git. Work carefully."
+    )
+    return f"""The user APPROVED your plan. This is the BUILD PHASE of coding run {run.id}. {context}
+
+- your agent_id: {root_agent_id}
+- {branch}
+- at most {run.max_concurrent_agents} subagents at the same time
+
+APPROVED PLAN
+{plan.get("summary") or ""}
+
+STEPS
+{steps}
+
+YOUR AGENTS (use exactly these subagent types; their briefs are already in their instructions)
+{agents}
+
+HOW TO RUN THE BUILD
+1. For each agent: register_agent(run_id, name=<agent name>, role=<base role>, model_alias=<model>,
+   parent_agent_id="{root_agent_id}"), then create_task(..., assigned_agent_id=<its id>,
+   created_by_agent_id="{root_agent_id}"). Start it with the Agent tool, subagent_type = the agent name, and
+   start its prompt with:
+   AGENT_FLEET_RUN_ID: {run.id}
+   AGENT_FLEET_AGENT_ID: <its agent_id>
+   AGENT_FLEET_TASK_ID: <its task_id>
+   Then a short instruction: "Do the work in your brief." plus anything that changed since planning (for
+   example results of earlier agents that it needs).
+2. Start independent agents in the same message (in the foreground). Follow the order of the steps.
+3. Some commands wait for the user's approval in the dashboard (Git changes, deleting files, unknown
+   commands). That is normal. A denied command is final: find another way or report it.
+4. When the coders are done, run the tester. If tests fail, send the exact failures to the coder who owns
+   the files (a new Agent call for that coder with the failure output) and run the tester again. At most 2
+   fix rounds; then report what still fails.
+5. Run the reviewer last. It must check the acceptance checks, that no agent changed files it did not own,
+   and the quality of the code.
+6. When the work is good, ask for the commit: run `git add -A` and then `git commit -m "<clear message>"`
+   yourself with Bash (the user approves each in the dashboard). Never push.
+7. Finish with complete_run(run_id, final_summary). Write final_summary as a chat answer for the user:
+   what was built or changed, the files, the commands and test results (real output only), the branch, and
+   what is still open. Use fail_run only when nothing useful was done.
+Do not put secrets or hidden reasoning in tool arguments.
 """

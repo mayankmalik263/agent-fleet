@@ -7,14 +7,16 @@ import asyncio
 import json
 import logging
 import socket
+import subprocess
 import sys
 import time
 from collections.abc import Callable
+from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..core.config import Settings, get_settings
-from ..core.enums import AgentStatus, EventSource, EventType, PermissionPolicy, RunStatus
+from ..core.enums import AgentStatus, EventSource, EventType, PermissionPolicy, RunPhase, RunStatus
 from ..core.redaction import redact_text
 from ..core.state_machine import RUN_TERMINAL
 from ..database import session_scope
@@ -22,15 +24,19 @@ from ..models import LOCAL_WORKSPACE_ID, Run
 from ..providers.base import ExecutionOutcome, ExecutionRequest
 from ..providers.claude_cli import ClaudeInstallation, cached_detect
 from ..providers.claude_code import ClaudeCodeLocalRuntime
+from ..services import skills as skill_service
 from ..services.agents import AgentService
+from ..services.approvals import paused_seconds
 from ..services.events import EventService
+from ..services.plans import PlanService
 from ..services.queue import RunQueue
 from ..services.runs import MAX_DESCRIPTION, RunService
-from ..services.workspace_paths import run_folder
-from .agent_defs import agents_json, load_definitions
+from ..services.workspace_paths import git_executable, run_folder
+from .agent_defs import AgentDefinition, agents_json, load_definitions
+from .commands import scripts_snapshot
 from .event_mapper import AUTH_ERRORS, StreamMapper
 from .policy import MCP_SERVER_NAME, SCRAPLING_SERVER_NAME
-from .prompt import build_prompt
+from .prompt import build_build_prompt, build_planning_prompt, build_prompt, build_revision_prompt
 
 log = logging.getLogger("agent_fleet.runner")
 
@@ -71,6 +77,8 @@ class Runner:
         self.name = f"{self.settings.runner_name}@{socket.gethostname()}"
         self.active: dict[str, asyncio.Task[None]] = {}
         self._stopping = False
+        # Seconds each run waited for the user's approvals (updated by the lease check).
+        self._paused: dict[str, float] = {}
 
     # ------------------------------------------------------------------ lifecycle
     def register(self) -> str:
@@ -158,6 +166,7 @@ class Runner:
             if prepared is None:
                 return
             request, root_agent_id, agent_models = prepared
+            request.paused_seconds = lambda: self._paused.get(run_id, 0.0)
             mapper = StreamMapper(self.factory, self.workspace_id, run_id, root_agent_id, agent_models)
             runtime = ClaudeCodeLocalRuntime(command, self.settings, on_parse_issue=mapper.note_parse_issue)
             outcome = await runtime.execute(
@@ -165,6 +174,22 @@ class Runner:
                 on_message=lambda m: asyncio.to_thread(mapper.handle, m),
                 keep_going=lambda: self._keep_going_checked(run_id, mapper),
             )
+            if request.resume_session_id and not outcome.success and _resume_failed(outcome, runtime):
+                # The earlier session cannot be resumed (for example its file was removed): start a new one
+                # with the approved plan in the prompt.
+                await asyncio.to_thread(
+                    self._note, run_id, "The planning session could not be resumed; a new session starts"
+                )
+                retry = await asyncio.to_thread(self._prepare, run_id, False)
+                if retry is not None:
+                    request = retry[0]
+                    request.paused_seconds = lambda: self._paused.get(run_id, 0.0)
+                    runtime = ClaudeCodeLocalRuntime(command, self.settings, on_parse_issue=mapper.note_parse_issue)
+                    outcome = await runtime.execute(
+                        request,
+                        on_message=lambda m: asyncio.to_thread(mapper.handle, m),
+                        keep_going=lambda: self._keep_going_checked(run_id, mapper),
+                    )
             await asyncio.to_thread(self._finish, run_id, outcome, mapper)
         except asyncio.CancelledError:
             log.warning("runner stopping; failing run %s", run_id)
@@ -175,13 +200,15 @@ class Runner:
         except Exception as exc:
             log.exception("run %s failed in the runner", run_id)
             await asyncio.to_thread(self._fail, run_id, f"Runner error: {redact_text(str(exc), 500)}")
+        finally:
+            self._paused.pop(run_id, None)
 
-    def _prepare(self, run_id: str) -> tuple[ExecutionRequest, str, dict[str, str]] | None:
-        defs = load_definitions()
+    def _prepare(self, run_id: str, allow_resume: bool = True) -> tuple[ExecutionRequest, str, dict[str, str]] | None:
         with session_scope(self.factory) as s:
             run = s.get(Run, run_id)
             if run is None or run.status in RUN_TERMINAL:
                 return None
+            defs = load_definitions(coding=run.coding_mode)
             run_dir = self.settings.data_dir / "runs" / run.id
             run_dir.mkdir(parents=True, exist_ok=True)
             cwd = run_folder(run.workspace_path, run.id, self.settings)
@@ -235,6 +262,8 @@ class Runner:
                 }
             mcp_path = run_dir / "mcp.json"
             mcp_path.write_text(json.dumps(mcp_config, indent=2), encoding="utf-8")
+            if run.coding_mode:
+                return self._prepare_coding(s, run, root_id, defs, run_dir, cwd, mcp_path, allow_resume)
             agents_path = run_dir / "agents.json"
             agents_path.write_text(agents_json(defs), encoding="utf-8")
 
@@ -258,6 +287,131 @@ class Runner:
             )
             return request, root_id, {name: d.model for name, d in defs.items()}
 
+    # ------------------------------------------------------------------ local coding mode
+    def _prepare_coding(
+        self,
+        s: Session,
+        run: Run,
+        root_id: str,
+        defs: dict[str, AgentDefinition],
+        run_dir: Path,
+        cwd: Path,
+        mcp_path: Path,
+        allow_resume: bool,
+    ) -> tuple[ExecutionRequest, str, dict[str, str]]:
+        """Planning phase: read-only session that defines agents and proposes a plan. Build phase: resume
+        that session with the planned agents, the approval tool and the picked skills."""
+        plans = PlanService(s, self.workspace_id, EventSource.RUNNER)
+        events = EventService(s)
+        agents_path = run_dir / "agents.json"
+
+        def request(prompt: str, policy: PermissionPolicy, **extra: object) -> ExecutionRequest:
+            return ExecutionRequest(
+                run_id=run.id,
+                workspace_id=self.workspace_id,
+                prompt=prompt,
+                cwd=cwd,
+                model=run.orchestrator_model,
+                permission_policy=policy,
+                mcp_config_path=mcp_path,
+                agents_path=agents_path,
+                timeout_seconds=self.settings.run_timeout_seconds,
+                max_concurrent_agents=run.max_concurrent_agents,
+                web_access=run.web_access,
+                **extra,  # type: ignore[arg-type]
+            )
+
+        if run.phase == RunPhase.BUILD.value:
+            specs = plans.specs(run.id)
+            if run.git_branch is None:
+                self._make_branch(run, cwd, events)
+            snapshot_file = run_dir / "scripts_snapshot.json"
+            if not snapshot_file.exists():
+                # The package.json scripts at the start of the build: a script that an agent changes later
+                # needs the user's approval before it runs.
+                snapshot_file.write_text(json.dumps(scripts_snapshot(cwd)), encoding="utf-8")
+            plugin, problems = skill_service.build_plugin(
+                run_dir, [name for spec in specs for name in spec.skills or []], self.settings
+            )
+            if problems:
+                events.emit(
+                    run,
+                    EventType.EXECUTION_NOTICE,
+                    "Some skills could not be loaded: " + "; ".join(problems)[:500],
+                    source=EventSource.RUNNER,
+                )
+            build_defs = dict(defs)
+            for spec in specs:
+                definition = plans.definition(spec, defs)
+                if plugin is None:
+                    definition.fields.pop("skills", None)
+                build_defs[spec.name] = definition
+            agents_path.write_text(agents_json(build_defs), encoding="utf-8")
+            resume = run.session_id if allow_resume else None
+            prompt = build_build_prompt(run, root_id, specs, resumed=bool(resume))
+            req = request(prompt, run.permission_policy, coding_build=True, resume_session_id=resume, plugin_dir=plugin)
+            return req, root_id, {name: d.model for name, d in build_defs.items()}
+
+        # Planning phase (first plan, or a revision the user asked for).
+        agents_path.write_text(agents_json(defs), encoding="utf-8")
+        pending = (run.plan_json or {}).get("pending_revision")
+        if pending and run.session_id and allow_resume:
+            req = request(
+                build_revision_prompt(run, pending), PermissionPolicy.READ_ONLY, resume_session_id=run.session_id
+            )
+        else:
+            skills = [(info.name, info.description) for info in skill_service.available_skills(self.settings)]
+            earlier = RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1]
+            prompt = build_planning_prompt(run, root_id, defs, skills, earlier)
+            if pending:
+                prompt += f"\nThe user reviewed an earlier plan and asked for these changes:\n{pending}\n"
+            req = request(prompt, PermissionPolicy.READ_ONLY)
+        return req, root_id, {name: d.model for name, d in defs.items()}
+
+    def _make_branch(self, run: Run, cwd: Path, events: EventService) -> None:
+        """Work on a new Git branch, so the user can review the changes or throw them away."""
+
+        def git(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run([git_executable(), *args], cwd=cwd, capture_output=True, text=True, timeout=30)
+
+        try:
+            if git("rev-parse", "--is-inside-work-tree").stdout.strip() != "true":
+                events.emit(
+                    run,
+                    EventType.EXECUTION_NOTICE,
+                    "The project folder is not a Git repository: no branch was made",
+                    source=EventSource.RUNNER,
+                )
+                return
+            name = f"agent-fleet/{run.id[:8]}"
+            exists = git("rev-parse", "--verify", "--quiet", f"refs/heads/{name}").returncode == 0
+            done = git("checkout", name) if exists else git("checkout", "-b", name)
+        except (OSError, subprocess.SubprocessError) as exc:
+            events.emit(run, EventType.EXECUTION_NOTICE, f"Git branch failed: {exc}", source=EventSource.RUNNER)
+            return
+        if done.returncode != 0:
+            events.emit(
+                run,
+                EventType.EXECUTION_NOTICE,
+                f"Git branch failed: {redact_text(done.stderr.strip(), 300)}",
+                source=EventSource.RUNNER,
+            )
+            return
+        run.git_branch = name
+        events.emit(
+            run,
+            EventType.GIT_BRANCH_CREATED,
+            f"Working on the Git branch {name}",
+            source=EventSource.RUNNER,
+            payload={"branch": name, "existed": exists},
+        )
+
+    def _note(self, run_id: str, message: str) -> None:
+        with session_scope(self.factory) as s:
+            run = s.get(Run, run_id)
+            if run is not None:
+                EventService(s).emit(run, EventType.EXECUTION_NOTICE, message, source=EventSource.RUNNER)
+
     async def _keep_going_checked(self, run_id: str, mapper: StreamMapper) -> bool:
         """Stop when the run reached its optional usage limit, or when the lease says so."""
         if mapper.state.usage_limit_reached:
@@ -267,7 +421,11 @@ class Runner:
     def _keep_going(self, run_id: str) -> bool:
         assert self.runner_id
         with session_scope(self.factory) as s:
-            return RunQueue(s, self.workspace_id).renew_lease(run_id, self.runner_id)
+            ok = RunQueue(s, self.workspace_id).renew_lease(run_id, self.runner_id)
+            run = s.get(Run, run_id)
+            if run is not None:
+                self._paused[run_id] = paused_seconds(run)
+            return ok
 
     def _finish(self, run_id: str, outcome: ExecutionOutcome, mapper: StreamMapper) -> None:
         with session_scope(self.factory) as s:
@@ -300,6 +458,30 @@ class Runner:
                 },
             )
             service = RunService(s, self.workspace_id, EventSource.RUNNER)
+            if run.coding_mode and run.phase == RunPhase.PLAN_REVIEW.value and run.status not in RUN_TERMINAL:
+                # The orchestrator proposed a plan: wait for the user's review. No process runs meanwhile, so
+                # the run gives up its lease (recovery leaves it alone).
+                if run.status == RunStatus.PLANNING:
+                    service.transition(run, RunStatus.RUNNING, "Claude Code session is running")
+                if run.status == RunStatus.RUNNING:
+                    service.transition(run, RunStatus.AWAITING_APPROVAL, "Plan ready: waiting for your review")
+                run.runner_device_id = None
+                run.lease_expires_at = None
+                events.emit(
+                    run,
+                    EventType.APPROVAL_REQUESTED,
+                    "Review the plan: approve it or ask for changes",
+                    source=EventSource.RUNNER,
+                    payload={"kind": "plan"},
+                )
+                events.emit(
+                    run,
+                    EventType.RUNNER_DISCONNECTED,
+                    "Runner finished the planning phase",
+                    source=EventSource.RUNNER,
+                    payload={"runner_id": self.runner_id, "phase": "planning"},
+                )
+                return
             if run.status not in RUN_TERMINAL:
                 if outcome.success:
                     text = (outcome.result_text or "").strip() or "Claude Code finished without a final text result."
@@ -346,3 +528,11 @@ class Runner:
                 RunService(s, self.workspace_id, EventSource.RUNNER).fail(run.id, reason)
         except Exception:
             log.exception("could not mark run %s as failed", run_id)
+
+
+def _resume_failed(outcome: ExecutionOutcome, runtime: ClaudeCodeLocalRuntime) -> bool:
+    """True when Claude Code could not find the session to resume (no session started)."""
+    if outcome.session_id is not None or outcome.cancelled or outcome.timed_out:
+        return False
+    text = " ".join([outcome.error or "", *runtime.stderr_tail]).lower()
+    return "no conversation found" in text or ("session" in text and "not found" in text)

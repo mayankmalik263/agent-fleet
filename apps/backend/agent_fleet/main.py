@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .api import routes_entities, routes_runs, routes_system, stream
+from .api import routes_coding, routes_entities, routes_runs, routes_system, stream
 from .api.errors import install_error_handlers, install_request_logging
 from .core.config import get_settings
 from .core.logging import configure_logging
@@ -47,7 +47,7 @@ def create_app(*, run_migrations: bool = True) -> FastAPI:
     )
     install_request_logging(app)
     install_error_handlers(app)
-    for module in (routes_system, routes_runs, routes_entities, stream):
+    for module in (routes_system, routes_runs, routes_coding, routes_entities, stream):
         app.include_router(module.router)
     return app
 

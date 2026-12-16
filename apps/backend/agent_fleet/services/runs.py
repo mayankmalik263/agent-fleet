@@ -15,6 +15,7 @@ from ..core.enums import (
     ExecutionMode,
     PermissionPolicy,
     ProviderName,
+    RunPhase,
     RunSource,
     RunStatus,
     TaskStatus,
@@ -28,7 +29,9 @@ from ..repositories import scoped
 from .events import EventService
 from .workspace_paths import resolve_workspace_path, run_folder
 
-MODEL_ALIASES = ("sonnet", "haiku")
+MODEL_ALIASES = ("opus", "sonnet", "haiku")
+# Subagents never use opus (the user's choice): opus only plans and coordinates.
+SUBAGENT_MODELS = ("sonnet", "haiku")
 MAX_TITLE = 200
 MAX_DESCRIPTION = 20_000
 
@@ -51,7 +54,10 @@ class NewRun:
     source: RunSource = RunSource.DASHBOARD
     provider: ProviderName = ProviderName.CLAUDE_CODE_LOCAL
     workspace_path: str | None = None
-    orchestrator_model: str = "sonnet"
+    # None: AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL.
+    orchestrator_model: str | None = None
+    # Local coding mode: plan first, the user approves, then build (needs AGENT_FLEET_LOCAL_CODING=true).
+    coding_mode: bool = False
     # None: AGENT_FLEET_DEFAULT_PERMISSION_POLICY.
     permission_policy: PermissionPolicy | None = None
     max_concurrent_agents: int | None = None
@@ -76,14 +82,20 @@ class RunService:
         description = _clean_text(data.task_description, "task_description", MAX_DESCRIPTION)
         assert description is not None
         title = _clean_text(data.title, "title", MAX_TITLE, required=False) or description.splitlines()[0][:80]
-        if data.orchestrator_model not in MODEL_ALIASES:
+        settings = get_settings()
+        model = data.orchestrator_model or settings.default_orchestrator_model
+        if model not in MODEL_ALIASES:
             raise ValidationFailedError(f"orchestrator_model must be one of: {', '.join(MODEL_ALIASES)}")
+        if data.coding_mode and not settings.local_coding:
+            raise ValidationFailedError(
+                "Coding mode is off. Set AGENT_FLEET_LOCAL_CODING=true in .env and restart Agent Fleet.",
+                details={"field": "coding_mode"},
+            )
         if data.provider != ProviderName.CLAUDE_CODE_LOCAL:
             # Never fall back to a different provider silently.
             raise RuntimeUnavailableError(
                 "The Anthropic API provider is not available in local mode. Use the local Claude Code provider."
             )
-        settings = get_settings()
         max_agents = (
             settings.max_concurrent_agents if data.max_concurrent_agents is None else data.max_concurrent_agents
         )
@@ -94,6 +106,8 @@ class RunService:
 
         workspace_path = resolve_workspace_path(data.workspace_path, settings)
         policy = data.permission_policy or settings.default_permission_policy
+        if data.coding_mode and policy != PermissionPolicy.WORKSPACE_EDIT:
+            raise ValidationFailedError("Coding mode needs the workspace_edit policy", details={"field": "coding_mode"})
         # Without a workspace_path the runner gives the run its own empty folder in data/workspaces. Edits
         # there cannot touch the user's files, so they need no confirmation. Edits in a folder that the user
         # names need explicit confirmation. For runs started inside Claude Code the policy is informational:
@@ -118,8 +132,11 @@ class RunService:
             status=RunStatus.QUEUED if runner_managed else RunStatus.RUNNING,
             workspace_path=workspace_path,
             permission_policy=policy,
-            orchestrator_model=data.orchestrator_model,
+            orchestrator_model=model,
             max_concurrent_agents=max_agents,
+            coding_mode=data.coding_mode,
+            phase=RunPhase.PLANNING.value if data.coding_mode else None,
+            paused_seconds=0,
             web_access=settings.allow_web_tools if data.web_access is None else data.web_access,
             retry_of_run_id=data.retry_of_run_id,
             continued_from_run_id=data.continued_from_run_id,
@@ -140,7 +157,8 @@ class RunService:
             payload={
                 "source": data.source.value,
                 "permission_policy": policy.value,
-                "orchestrator_model": data.orchestrator_model,
+                "orchestrator_model": model,
+                "coding_mode": data.coding_mode,
                 "web_access": run.web_access,
                 "retry_of_run_id": data.retry_of_run_id,
                 "continued_from_run_id": data.continued_from_run_id,
@@ -215,10 +233,63 @@ class RunService:
         )
         return run
 
+    def expire_approvals(self, run: Run, note: str) -> None:
+        """Pending approvals of a run that ended can never be answered: close them."""
+        pending = self.session.scalars(
+            select(ApprovalRequest).where(
+                ApprovalRequest.run_id == run.id, ApprovalRequest.status == ApprovalStatus.PENDING
+            )
+        ).all()
+        now = utcnow()
+        for approval in pending:
+            approval.status = ApprovalStatus.REJECTED
+            approval.resolved_at = now
+            approval.decision_note = note
+        run.waiting_since = None
+
+    # ---------- coding runs: plan review ----------
+    def approve_plan(self, run_id: str) -> Run:
+        """The user approved the plan: queue the build phase. The runner resumes the planning session."""
+        run = self._plan_review_run(run_id)
+        run.phase = RunPhase.BUILD.value
+        run.attempt_count = 0
+        self.events.emit(
+            run, EventType.APPROVAL_APPROVED, "Plan approved by the user", source=self.source, payload={"kind": "plan"}
+        )
+        return self.transition(run, RunStatus.QUEUED, "Build phase queued")
+
+    def revise_plan(self, run_id: str, message: str) -> Run:
+        """The user asked for changes: queue the planning phase again with the user's message."""
+        run = self._plan_review_run(run_id)
+        text = _clean_text(message, "message", 5_000)
+        plan = dict(run.plan_json or {})
+        revisions = list(plan.get("revisions") or [])
+        revisions.append({"message": text, "at": utcnow().isoformat()})
+        plan["revisions"] = revisions
+        plan["pending_revision"] = text
+        run.plan_json = plan
+        run.phase = RunPhase.PLANNING.value
+        run.attempt_count = 0
+        self.events.emit(
+            run,
+            EventType.APPROVAL_REJECTED,
+            "The user asked for changes to the plan",
+            source=self.source,
+            payload={"kind": "plan", "message": (text or "")[:500]},
+        )
+        return self.transition(run, RunStatus.QUEUED, "Planning queued again with the user's changes")
+
+    def _plan_review_run(self, run_id: str) -> Run:
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        if not run.coding_mode or run.phase != RunPhase.PLAN_REVIEW.value or run.status != RunStatus.AWAITING_APPROVAL:
+            raise ValidationFailedError("This run has no plan that waits for your review")
+        return run
+
     def complete(self, run_id: str, final_summary: str) -> Run:
         run = scoped.get_run(self.session, self.workspace_id, run_id)
         summary = _clean_text(final_summary, "final_summary", MAX_DESCRIPTION)
         run.final_summary = redact_text(summary or "", MAX_DESCRIPTION)
+        self.expire_approvals(run, "The run ended before an answer")
         self.transition(
             run, RunStatus.COMPLETED, "Run completed", payload={"summary_preview": summary[:300] if summary else ""}
         )
@@ -229,6 +300,7 @@ class RunService:
         run = scoped.get_run(self.session, self.workspace_id, run_id)
         error = _clean_text(error_message, "error_message", MAX_DESCRIPTION)
         run.error_message = redact_text(error or "", MAX_DESCRIPTION)
+        self.expire_approvals(run, "The run ended before an answer")
         self.transition(run, RunStatus.FAILED, f"Run failed: {(error or '')[:300]}")
         self.close_agents(run, AgentStatus.CANCELLED, "stopped because the run failed")
         self.close_tasks(run, "stopped because the run failed")
@@ -237,6 +309,7 @@ class RunService:
     def cancel(self, run_id: str, reason: str = "Cancelled by the user") -> Run:
         run = scoped.get_run(self.session, self.workspace_id, run_id)
         run.cancel_requested = True
+        self.expire_approvals(run, "The run was cancelled")
         self.transition(run, RunStatus.CANCELLED, reason)
         self.close_agents(run, AgentStatus.CANCELLED, "stopped because the run was cancelled")
         self.close_tasks(run, "stopped because the run was cancelled")
@@ -289,6 +362,7 @@ class RunService:
                 orchestrator_model=old.orchestrator_model,
                 permission_policy=old.permission_policy,
                 max_concurrent_agents=old.max_concurrent_agents,
+                coding_mode=old.coding_mode,
                 # The user confirmed the edit policy for the original run.
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,
@@ -325,6 +399,7 @@ class RunService:
                 orchestrator_model=old.orchestrator_model,
                 permission_policy=old.permission_policy,
                 max_concurrent_agents=old.max_concurrent_agents,
+                coding_mode=old.coding_mode,
                 # The same folder as the earlier run: its own folder, or one the user already confirmed.
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,

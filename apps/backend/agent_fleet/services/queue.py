@@ -7,7 +7,7 @@ An expired lease means the runner died: the run is re-queued if no session start
 
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from ..core.config import get_settings
@@ -85,7 +85,8 @@ class RunQueue:
                 claimed_at=now,
                 lease_expires_at=now + timedelta(seconds=self.settings.runner_lease_seconds),
                 attempt_count=Run.attempt_count + 1,
-                started_at=now,
+                # A coding run's build phase keeps the start time of its planning phase.
+                started_at=func.coalesce(Run.started_at, now),
             )
             .execution_options(synchronize_session=False)
         )

@@ -10,6 +10,10 @@ Scenario comes from FAKE_CLAUDE_SCENARIO:
 - crash:      prints init, writes to stderr, exits with code 3.
 - hang:       prints init, then sleeps (for timeout and cancellation tests).
 - auth:       reports an authentication api_retry, then an error result.
+- coding:     local coding mode. Planning phase: defines two agents and proposes a plan through the real
+              MCP server. Build phase: asks the approval tool (as Claude Code does for permission prompts)
+              about an allowed command and a command that waits for the user, then completes the run.
+              FAKE_CLAUDE_ARGS_FILE: append the command-line arguments of each start (JSON lines).
 """
 
 import asyncio
@@ -204,6 +208,71 @@ async def e2e(prompt: str) -> None:
     result("All four agents finished.")
 
 
+LONG_BRIEF = (
+    "# Goal\nBuild the feature.\n\n# Project context\nA small Python project. "
+    + "Read main.py first. " * 60
+    + "\n\n# Files you own / must not touch\nOwn {files}. Do not touch other files.\n\n"
+    "# Steps\n1. Write the code.\n2. Run the tests.\n\n# Commands\npytest -q must pass.\n\n"
+    "# Acceptance checks\nThe tests pass.\n\n# Report\nchanged_files and the test output.\n\n"
+    "# When blocked\nReport the problem to the orchestrator.\n"
+)
+
+
+async def coding(prompt: str) -> None:
+    from mcp.client import Client
+    from mcp.client.stdio import StdioServerParameters
+
+    if os.environ.get("FAKE_CLAUDE_ARGS_FILE"):
+        with open(os.environ["FAKE_CLAUDE_ARGS_FILE"], "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(ARGS) + "\n")
+    server = json.load(open(arg("--mcp-config"), encoding="utf-8"))["mcpServers"]["agent-fleet"]
+    run_id = server["env"]["AGENT_FLEET_RUN_ID"]
+    params = StdioServerParameters(command=server["command"], args=server["args"], env=server["env"])
+    global SESSION
+    SESSION = arg("--resume") or SESSION
+    init()
+    async with Client(params) as c:
+
+        async def call(name: str, args: dict):
+            res = await c.call_tool(name, args)
+            assert not res.is_error, res.content
+            return res.structured_content if res.structured_content is not None else res.content[0].text
+
+        if "PLANNING PHASE" in prompt:
+            for name, role, files in (("coder-app", "coder", ["src/"]), ("tester-1", "tester", ["tests/"])):
+                await call(
+                    "define_agent",
+                    {
+                        "run_id": run_id,
+                        "name": name,
+                        "base_role": role,
+                        "model": "sonnet",
+                        "description": f"The {role} of this test run.",
+                        "brief_markdown": LONG_BRIEF.format(files=", ".join(files)),
+                        "owned_files": files,
+                    },
+                )
+            await call(
+                "propose_plan",
+                {
+                    "run_id": run_id,
+                    "summary": "Build the feature with one coder and test it.",
+                    "steps": ["Code", "Test"],
+                },
+            )
+            result("Plan proposed.")
+            return
+        # Build phase: Claude Code asks the permission prompt tool for commands it does not allow itself.
+        answers = []
+        for command in ("npm install", "rm -rf build"):
+            text = await call(
+                "approve_tool_use", {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": None}
+            )
+            answers.append(json.loads(text)["behavior"])
+        await call("complete_run", {"run_id": run_id, "final_summary": "Built. Answers: " + ",".join(answers)})
+        result("Built.")
+
+
 async def main() -> None:
     prompt = sys.stdin.read()
     if os.environ.get("FAKE_CLAUDE_PID_FILE"):
@@ -211,6 +280,8 @@ async def main() -> None:
             fh.write(str(os.getpid()))
     if SCENARIO == "e2e":
         await e2e(prompt)
+    elif SCENARIO == "coding":
+        await coding(prompt)
     elif SCENARIO == "no_complete":
         init()
         assistant([{"type": "text", "text": "Done without tools."}])

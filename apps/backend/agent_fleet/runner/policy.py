@@ -25,7 +25,12 @@ MCP_TOOLS = (
     "complete_run",
     "fail_run",
     "query_code_graph",
+    "define_agent",
+    "remove_agent",
+    "propose_plan",
 )
+# Claude Code calls this tool for every permission prompt of a coding build (--permission-prompt-tool).
+APPROVAL_TOOL = f"mcp__{MCP_SERVER_NAME}__approve_tool_use"
 SCRAPLING_SERVER_NAME = "scrapling"
 # The tools of Scrapling's MCP server (scrapling.core.ai.ScraplingMCPServer). Agents use them to read pages
 # that WebFetch cannot: JavaScript sites, social media, pages with bot protection.
@@ -112,4 +117,47 @@ def policy_args(policy: PermissionPolicy, settings: Settings, *, web_access: boo
         ",".join(allowed),
         "--disallowedTools",
         ",".join(DENY_DESTRUCTIVE),
+    ]
+
+
+# Local coding build: commands that are refused before they reach Agent Fleet's approval tool.
+CODING_DENY = (
+    "Bash(git push*)",
+    "Bash(git reset --hard*)",
+    "Bash(git clean*)",
+    "Bash(sudo *)",
+    "Bash(chmod *)",
+    "Bash(chown *)",
+    "Bash(format *)",
+    "Bash(shutdown *)",
+    "Bash(git diff --output*)",
+    "Bash(git log --output*)",
+)
+
+
+def coding_build_args(settings: Settings, *, web_access: bool, skills: bool) -> list[str]:
+    """The build phase of a local coding run.
+
+    Edits inside the project are accepted (acceptEdits). Bash is NOT pre-approved: every command that
+    Claude Code itself does not consider read-only goes to Agent Fleet's approve_tool_use tool, which
+    allows it, asks the user in the dashboard, or denies it (runner/commands.py). Never bypassPermissions.
+    """
+    web = list(WEB_TOOLS) if web_access else []
+    extra = ["Skill"] if skills else []
+    tools = [*READ_TOOLS, *EDIT_TOOLS, *web, *extra]
+    downloads = [f"mcp__{SCRAPLING_SERVER_NAME}__{DOWNLOAD_TOOL}"] if web_access else []
+    allowed = [*READ_TOOLS, "Edit", "Write", *web, *extra, *mcp_tool_rules(web=web_access), *downloads]
+    return [
+        "--tools",
+        ",".join(tools),
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        ",".join(allowed),
+        "--disallowedTools",
+        ",".join(CODING_DENY),
+        "--permission-prompts",
+        "host",
+        "--permission-prompt-tool",
+        APPROVAL_TOOL,
     ]

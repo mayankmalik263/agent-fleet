@@ -62,6 +62,14 @@ class PermissionPolicy(StrEnum):
     WORKSPACE_EDIT = "workspace_edit"
 
 
+class RunPhase(StrEnum):
+    """Phases of a local coding run. Other runs have no phase."""
+
+    PLANNING = "planning"
+    PLAN_REVIEW = "plan_review"
+    BUILD = "build"
+
+
 class MessageType(StrEnum):
     INSTRUCTION = "instruction"
     QUESTION = "question"
@@ -142,6 +150,10 @@ class EventType(StrEnum):
     APPROVAL_REQUESTED = "approval.requested"
     APPROVAL_APPROVED = "approval.approved"
     APPROVAL_REJECTED = "approval.rejected"
+
+    PLAN_AGENT_DEFINED = "plan.agent_defined"
+    PLAN_PROPOSED = "plan.proposed"
+    GIT_BRANCH_CREATED = "git.branch_created"
 
 
 # Event types that agents may append directly with append_run_event. Lifecycle and state events are

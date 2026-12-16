@@ -44,6 +44,16 @@ class Run(Base):
     continued_from_run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     # Optional: stop the run when it used this percent of the 5-hour Claude plan limit (migration 0004).
     usage_limit_pct: Mapped[int | None] = mapped_column(Integer)
+    # Local coding mode (migration 0005, plain ADD COLUMN). A coding run plans first, waits for the user's
+    # approval of the plan, then builds. phase: planning, plan_review, build (NULL for other runs).
+    coding_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    phase: Mapped[str | None] = mapped_column(String(16))
+    # {"summary", "steps", "revisions": [{"message", "at"}], "proposed_at"}
+    plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    git_branch: Mapped[str | None] = mapped_column(String(200))
+    # Time spent waiting for the user's command approvals. It does not count toward the run timeout.
+    paused_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    waiting_since: Mapped[datetime | None] = mapped_column(UTCDateTime())
     session_id: Mapped[str | None] = mapped_column(String(64), index=True)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

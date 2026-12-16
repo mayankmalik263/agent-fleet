@@ -340,6 +340,12 @@ def test_cli_arguments_are_safe(tmp_path):
     assert "acceptEdits" in edit and "Bash(rm *)" in edit[edit.index("--disallowedTools") + 1]
 
 
+def test_coding_runs_also_load_the_coding_roles():
+    defs = load_definitions(coding=True)
+    assert {"designer", "coder", "tester"} <= set(defs)
+    assert all(d.model in ("sonnet", "haiku") for d in defs.values())
+
+
 def test_agent_definitions_load_with_expected_models():
     defs = load_definitions()
     assert {n: d.model for n, d in defs.items()} == {

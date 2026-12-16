@@ -1,0 +1,358 @@
+"""The plan of a local coding run: the agents the orchestrator plans, their briefs, and the plan itself.
+
+Planning phase: the orchestrator (normally Opus) reads the project, calls define_agent once for each agent
+(a fixed role or a new custom agent, always with a detailed brief), then propose_plan. The run then waits
+for the user's review. In the build phase each planned agent becomes one Claude Code subagent: its brief is
+added to the base role's instructions.
+"""
+
+import re
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..core.config import get_settings
+from ..core.enums import EventSource, EventType, RunPhase
+from ..core.errors import ValidationFailedError
+from ..core.redaction import redact_text
+from ..core.time import utcnow
+from ..models import Run, RunAgentSpec
+from ..repositories import scoped
+from ..runner.agent_defs import AgentDefinition, load_definitions, saved_agents_dir, to_markdown
+from . import skills as skill_service
+from .events import EventService
+from .runs import SUBAGENT_MODELS
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
+CUSTOM_ROLE = "custom"
+# Tools a custom agent may get. Never Agent (no nested delegation) and never more than the run allows.
+CUSTOM_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebSearch", "WebFetch")
+MIN_BRIEF_CHARS = 1_200
+MAX_BRIEF_CHARS = 60_000
+# Each brief needs these sections (a Markdown heading that contains one of the words).
+BRIEF_SECTIONS: dict[str, tuple[str, ...]] = {
+    "Goal": ("goal",),
+    "Project context": ("context",),
+    "Files you own / must not touch": ("own", "files"),
+    "Steps": ("step",),
+    "Commands": ("command",),
+    "Acceptance checks": ("acceptance", "done"),
+    "Report": ("report",),
+    "When blocked": ("blocked",),
+}
+CODING_ROLES = ("coder",)
+
+CUSTOM_BASE_PROMPT = """You are a specialist agent in an Agent Fleet coding run. The orchestrator wrote your role
+and your brief for this task. Your brief (below) is your main instruction. Follow it exactly.
+
+Start of your prompt contains:
+AGENT_FLEET_RUN_ID, AGENT_FLEET_AGENT_ID (you), AGENT_FLEET_TASK_ID (your task).
+
+Report with the agent-fleet MCP tools (use the ids from your prompt):
+1. update_agent_status(run_id, agent_id, "running") and update_task_status(run_id, task_id, "in_progress").
+2. Do the work in your brief. Edit only the files that your brief gives you. Some commands wait for the
+   user's approval; a denied command is final, do not work around it.
+3. If skills were loaded for you, use them.
+4. submit_task_result(run_id, task_id, agent_id, result_summary, result_payload) with the result format that
+   your brief asks for (at least "deliverable", "changed_files" and "limitations"). Never claim a check
+   passed that you did not run.
+5. update_agent_status(run_id, agent_id, "completed").
+If you cannot finish, set the task and yourself to "failed" and explain why.
+
+Rules: stay inside your task and your files. No hidden reasoning or secrets in tool arguments. Your final
+answer is a short summary for the orchestrator."""
+
+
+def briefs_dir(run_id: str) -> Path:
+    return get_settings().data_dir / "runs" / run_id / "briefs"
+
+
+def missing_sections(brief: str) -> list[str]:
+    headings = [line.lstrip("#").strip().lower() for line in brief.splitlines() if line.lstrip().startswith("#")]
+    missing = []
+    for label, words in BRIEF_SECTIONS.items():
+        if not any(any(word in heading for word in words) for heading in headings):
+            missing.append(label)
+    return missing
+
+
+def _norm(path: str) -> str:
+    return path.replace("\\", "/").strip().strip("/").lower().removeprefix("./")
+
+
+def _overlap(a: str, b: str) -> bool:
+    a, b = _norm(a), _norm(b)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    # A folder (or a glob with a folder prefix) covers the files below it.
+    base_a, base_b = a.split("*", 1)[0].rstrip("/"), b.split("*", 1)[0].rstrip("/")
+    if not base_a or not base_b:
+        return True  # "*" alone covers everything
+    return base_a == base_b or base_b.startswith(base_a + "/") or base_a.startswith(base_b + "/")
+
+
+def role_tools(definition: AgentDefinition) -> set[str] | None:
+    """The tools a fixed role may use (None: all tools of the run except the disallowed ones)."""
+    tools = definition.fields.get("tools")
+    return set(tools) if isinstance(tools, list) else None
+
+
+class PlanService:
+    def __init__(self, session: Session, workspace_id: str, source: EventSource):
+        self.session = session
+        self.workspace_id = workspace_id
+        self.source = source
+        self.events = EventService(session)
+
+    def _planning_run(self, run_id: str) -> Run:
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        if not run.coding_mode or run.phase != RunPhase.PLANNING.value:
+            raise ValidationFailedError("Agents and the plan can be changed only in the planning phase of a coding run")
+        return run
+
+    def specs(self, run_id: str) -> list[RunAgentSpec]:
+        return list(
+            self.session.scalars(
+                select(RunAgentSpec).where(RunAgentSpec.run_id == run_id).order_by(RunAgentSpec.created_at)
+            )
+        )
+
+    def define_agent(
+        self,
+        run_id: str,
+        name: str,
+        base_role: str,
+        model: str,
+        description: str,
+        brief_markdown: str,
+        owned_files: list[str] | None = None,
+        tools: list[str] | None = None,
+        skills: list[str] | None = None,
+    ) -> RunAgentSpec:
+        run = self._planning_run(run_id)
+        settings = get_settings()
+        defs = load_definitions(coding=True)
+        name = (name or "").strip().lower()
+        if not NAME_RE.match(name):
+            raise ValidationFailedError("name: 3-40 characters, lowercase letters, digits and '-', start with a letter")
+        if name in defs or name in (CUSTOM_ROLE, "orchestrator"):
+            raise ValidationFailedError(f"name '{name}' is a fixed role; choose a name for this agent, e.g. {name}-1")
+        if base_role != CUSTOM_ROLE and base_role not in defs:
+            raise ValidationFailedError(
+                f"base_role must be one of: {', '.join([*defs, CUSTOM_ROLE])}", details={"field": "base_role"}
+            )
+        if model not in SUBAGENT_MODELS:
+            raise ValidationFailedError("model must be sonnet or haiku (subagents never use opus)")
+        description = (description or "").strip()
+        if not 10 <= len(description) <= 400:
+            raise ValidationFailedError("description: one sentence of 10-400 characters")
+        brief = (brief_markdown or "").strip()
+        if len(brief) < MIN_BRIEF_CHARS:
+            raise ValidationFailedError(
+                f"The brief is too short ({len(brief)} characters). Write a detailed brief of at least "
+                f"{MIN_BRIEF_CHARS} characters: the agent knows nothing except what the brief says."
+            )
+        if len(brief) > MAX_BRIEF_CHARS:
+            raise ValidationFailedError(f"The brief is longer than {MAX_BRIEF_CHARS} characters")
+        missing = missing_sections(brief)
+        if missing:
+            raise ValidationFailedError("The brief misses these sections (Markdown headings): " + ", ".join(missing))
+
+        # Tools: never more than the base role allows.
+        if base_role == CUSTOM_ROLE:
+            ceiling: set[str] | None = set(CUSTOM_TOOLS)
+        else:
+            ceiling = role_tools(defs[base_role])
+            disallowed = defs[base_role].fields.get("disallowedTools")
+            if ceiling is None and isinstance(disallowed, list):
+                ceiling = set(CUSTOM_TOOLS) - set(disallowed)
+        chosen = [t.strip() for t in (tools or []) if t and t.strip()]
+        if chosen and ceiling is not None and not set(chosen) <= ceiling:
+            extra = sorted(set(chosen) - ceiling)
+            raise ValidationFailedError(f"tools not allowed for base role '{base_role}': {', '.join(extra)}")
+        if base_role == CUSTOM_ROLE and not chosen:
+            raise ValidationFailedError(f"A custom agent needs a tools list (from: {', '.join(CUSTOM_TOOLS)})")
+
+        picked = sorted({s.strip() for s in (skills or []) if s and s.strip()})
+        allowed = {s.name for s in skill_service.available_skills(settings)}
+        unknown = [s for s in picked if s not in allowed]
+        if unknown:
+            raise ValidationFailedError(
+                f"Skills not in the allowed list: {', '.join(unknown)}. Allowed: {', '.join(sorted(allowed)) or 'none'}"
+            )
+
+        files = [f.strip() for f in (owned_files or []) if f and f.strip()]
+        if base_role in CODING_ROLES and not files:
+            raise ValidationFailedError("A coder needs owned_files: the files or folders that only it may edit")
+        writes = base_role in CODING_ROLES or (base_role == CUSTOM_ROLE and {"Edit", "Write"} & set(chosen))
+        if writes:
+            for other in self.specs(run.id):
+                if other.name == name:
+                    continue
+                for mine in files:
+                    for theirs in other.owned_files or []:
+                        if _overlap(mine, theirs):
+                            raise ValidationFailedError(
+                                f"'{mine}' overlaps with '{theirs}' of agent {other.name}. "
+                                "Give each file to one agent only."
+                            )
+
+        folder = briefs_dir(run.id)
+        folder.mkdir(parents=True, exist_ok=True)
+        brief_path = folder / f"{name}.md"
+        brief_path.write_text(redact_text(brief, MAX_BRIEF_CHARS), encoding="utf-8")
+
+        spec = self.session.scalar(select(RunAgentSpec).where(RunAgentSpec.run_id == run.id, RunAgentSpec.name == name))
+        if spec is None:
+            spec = RunAgentSpec(run_id=run.id, name=name)
+            self.session.add(spec)
+        spec.base_role = base_role
+        spec.model = model
+        spec.description = description
+        spec.tools = chosen or None
+        spec.skills = picked
+        spec.owned_files = files
+        spec.brief_path = str(brief_path)
+        self.session.flush()
+        self.events.emit(
+            run,
+            EventType.PLAN_AGENT_DEFINED,
+            f"Planned agent {name} ({base_role}, {model})",
+            source=self.source,
+            payload={"name": name, "base_role": base_role, "model": model, "skills": picked, "owned_files": files},
+        )
+        return spec
+
+    def remove_agent(self, run_id: str, name: str) -> None:
+        run = self._planning_run(run_id)
+        spec = self.session.scalar(select(RunAgentSpec).where(RunAgentSpec.run_id == run.id, RunAgentSpec.name == name))
+        if spec is None:
+            raise ValidationFailedError(f"No planned agent named {name}")
+        self.session.delete(spec)
+        Path(spec.brief_path).unlink(missing_ok=True)
+
+    def propose(self, run_id: str, summary: str, steps: list[str]) -> Run:
+        run = self._planning_run(run_id)
+        summary = (summary or "").strip()
+        if len(summary) < 20:
+            raise ValidationFailedError("summary: describe the plan in a few sentences")
+        clean_steps = [s.strip() for s in steps if s and s.strip()]
+        if not clean_steps:
+            raise ValidationFailedError("steps: give the plan as a list of steps")
+        if not self.specs(run.id):
+            raise ValidationFailedError("Define the agents with define_agent before you propose the plan")
+        plan: dict[str, Any] = dict(run.plan_json or {})
+        plan.update(
+            {
+                "summary": redact_text(summary, 20_000),
+                "steps": [redact_text(s, 2_000) for s in clean_steps[:60]],
+                "proposed_at": utcnow().isoformat(),
+            }
+        )
+        plan.pop("pending_revision", None)
+        run.plan_json = plan
+        run.phase = RunPhase.PLAN_REVIEW.value
+        self.events.emit(
+            run,
+            EventType.PLAN_PROPOSED,
+            "The orchestrator proposed a plan",
+            source=self.source,
+            payload={"steps": len(clean_steps), "agents": len(self.specs(run.id))},
+        )
+        return run
+
+    def read(self, run_id: str) -> dict[str, Any]:
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        plan = run.plan_json or {}
+        agents = []
+        for spec in self.specs(run.id):
+            try:
+                brief = Path(spec.brief_path).read_text(encoding="utf-8")
+            except OSError:
+                brief = ""
+            agents.append(
+                {
+                    "id": spec.id,
+                    "run_id": spec.run_id,
+                    "name": spec.name,
+                    "base_role": spec.base_role,
+                    "model": spec.model,
+                    "description": spec.description,
+                    "tools": spec.tools,
+                    "skills": spec.skills or [],
+                    "owned_files": spec.owned_files or [],
+                    "created_at": spec.created_at,
+                    "brief_markdown": brief,
+                }
+            )
+        return {
+            "run_id": run.id,
+            "phase": run.phase,
+            "status": run.status,
+            "summary": plan.get("summary"),
+            "steps": plan.get("steps") or [],
+            "revisions": plan.get("revisions") or [],
+            "agents": agents,
+            "git_branch": run.git_branch,
+        }
+
+    def copy_briefs(self, run_id: str) -> str:
+        """Copy the briefs into the project (.agent-fleet/briefs/<run id>). Returns the folder."""
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        if not run.workspace_path:
+            raise ValidationFailedError("This run works in its own folder; its briefs are already with the run")
+        target = Path(run.workspace_path) / ".agent-fleet" / "briefs" / run.id[:8]
+        target.mkdir(parents=True, exist_ok=True)
+        for spec in self.specs(run.id):
+            source = Path(spec.brief_path)
+            if source.is_file():
+                (target / source.name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+        return str(target)
+
+    def save_agent(self, run_id: str, name: str) -> str:
+        """Save a planned agent as a reusable agent (data/agents/<name>.md). Returns the file path."""
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        spec = self.session.scalar(select(RunAgentSpec).where(RunAgentSpec.run_id == run.id, RunAgentSpec.name == name))
+        if spec is None:
+            raise ValidationFailedError(f"No planned agent named {name}")
+        definition = self.definition(spec, load_definitions(coding=True))
+        definition.fields.pop("skills", None)  # plugin skill names belong to one run
+        folder = saved_agents_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{spec.name}.md"
+        path.write_text(to_markdown(definition), encoding="utf-8")
+        return str(path)
+
+    def definition(self, spec: RunAgentSpec, defs: dict[str, AgentDefinition]) -> AgentDefinition:
+        """The Claude Code subagent definition of a planned agent."""
+        try:
+            brief = Path(spec.brief_path).read_text(encoding="utf-8")
+        except OSError:
+            brief = "(The brief file is missing. Ask the orchestrator for your instructions.)"
+        if spec.base_role in defs:
+            base = defs[spec.base_role]
+            fields: dict[str, object] = {
+                k: v for k, v in base.fields.items() if k in ("disallowedTools", "maxTurns", "effort", "tools")
+            }
+            base_prompt = base.prompt
+        else:
+            fields = {"disallowedTools": ["Agent"], "maxTurns": 100}
+            base_prompt = CUSTOM_BASE_PROMPT
+        if spec.tools:
+            fields["tools"] = list(spec.tools)
+        fields["description"] = spec.description
+        fields["model"] = spec.model
+        if spec.skills:
+            fields["skills"] = [skill_service.qualified(s) for s in spec.skills]
+        files = "\n".join(f"- {f}" for f in spec.owned_files or []) or "- (none: do not edit project files)"
+        prompt = (
+            f"{base_prompt}\n\nYOUR NAME IN THIS RUN: {spec.name}\nFILES YOU OWN (edit only these):\n{files}\n\n"
+            f"YOUR BRIEF (written for you by the orchestrator; also saved at {spec.brief_path})\n\n{brief}"
+        )
+        return AgentDefinition(
+            name=spec.name, description=spec.description, model=spec.model, prompt=prompt, fields=fields
+        )
