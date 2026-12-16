@@ -53,6 +53,8 @@ SCRAPLING_TOOLS = (
     "list_sessions",
     "close_session",
 )
+# The Scrapling tools that runs get (the scrapling server hides the others; see scraping/server.py).
+RUN_SCRAPLING_TOOLS = ("make_request", "browser_fetch_once")
 # Our own tool on the scrapling server (agent_fleet/scraping/download.py). It writes files, so only
 # workspace_edit runs get it.
 DOWNLOAD_TOOL = "download_file"

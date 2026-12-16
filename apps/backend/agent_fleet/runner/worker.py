@@ -30,13 +30,22 @@ from ..services.approvals import paused_seconds
 from ..services.events import EventService
 from ..services.plans import PlanService
 from ..services.queue import RunQueue
-from ..services.runs import MAX_DESCRIPTION, RunService
+from ..services.runs import MAX_DESCRIPTION, RunService, is_quick
 from ..services.workspace_paths import git_executable, run_folder
 from .agent_defs import AgentDefinition, agents_json, load_definitions
 from .commands import scripts_snapshot
 from .event_mapper import AUTH_ERRORS, StreamMapper
-from .policy import MCP_SERVER_NAME, SCRAPLING_SERVER_NAME
-from .prompt import build_build_prompt, build_planning_prompt, build_prompt, build_revision_prompt
+from .policy import MCP_SERVER_NAME, RUN_SCRAPLING_TOOLS, SCRAPLING_SERVER_NAME
+from .prompt import (
+    build_build_prompt,
+    build_planning_prompt,
+    build_prompt,
+    build_quick_prompt,
+    build_revision_prompt,
+)
+
+# Wait before the second Claude Code check when the first one failed.
+DETECT_RETRY_SECONDS = 3.0
 
 log = logging.getLogger("agent_fleet.runner")
 
@@ -158,6 +167,11 @@ class Runner:
         outcome: ExecutionOutcome | None = None
         try:
             info = await asyncio.to_thread(self.detector)
+            if not info.ready and info.found:
+                # The check can fail once when the claude command answers with empty output (for example while
+                # another Claude Code process ends). Check again before the run fails.
+                await asyncio.sleep(DETECT_RETRY_SECONDS)
+                info = await asyncio.to_thread(self.detector)
             if not info.ready:
                 await asyncio.to_thread(self._fail, run_id, "Claude Code is not ready. " + " ".join(info.problems))
                 return
@@ -228,6 +242,10 @@ class Runner:
                 )
                 root_id = root.id
 
+            if run.coding_mode:
+                profile = "build" if run.phase == RunPhase.BUILD.value else "planning"
+            else:
+                profile = "run"
             mcp_config = {
                 "mcpServers": {
                     MCP_SERVER_NAME: {
@@ -241,6 +259,8 @@ class Runner:
                             "AGENT_FLEET_WORKSPACE_ID": self.workspace_id,
                             "AGENT_FLEET_RUN_ID": run.id,
                             "AGENT_FLEET_LOG_LEVEL": "WARNING",
+                            # Only the tools of this phase (fewer tool schemas = fewer input tokens per call).
+                            "AGENT_FLEET_MCP_PROFILE": profile,
                         },
                     }
                 }
@@ -253,6 +273,7 @@ class Runner:
                     "args": ["-I", "-m", "agent_fleet.scraping"],
                     "env": {
                         "AGENT_FLEET_LOG_LEVEL": "WARNING",
+                        "AGENT_FLEET_SCRAPLING_TOOLS": ",".join(RUN_SCRAPLING_TOOLS),
                         # download_file saves into the run folder, so only runs that may edit files get it.
                         "AGENT_FLEET_DOWNLOADS": "1"
                         if run.permission_policy == PermissionPolicy.WORKSPACE_EDIT
@@ -330,6 +351,11 @@ class Runner:
                 # The package.json scripts at the start of the build: a script that an agent changes later
                 # needs the user's approval before it runs.
                 snapshot_file.write_text(json.dumps(scripts_snapshot(cwd)), encoding="utf-8")
+            if is_quick(run):
+                # One session does the task: no subagents, so no agent definitions in its context.
+                agents_path.write_text("{}", encoding="utf-8")
+                earlier = RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1]
+                return request(build_quick_prompt(run, earlier), run.permission_policy, coding_build=True), root_id, {}
             plugin, problems = skill_service.build_plugin(
                 run_dir, [name for spec in specs for name in spec.skills or []], self.settings
             )

@@ -83,7 +83,14 @@ def test_e2e_fake_claude_through_real_mcp_server(session_factory, workspace_id, 
     assert all(a["parent_agent_id"] == root["id"] for a in snap["agents"] if a["id"] != root["id"])
     assert all(a["status"] == "completed" for a in snap["agents"])
     assert {a["model_alias"] for a in snap["agents"]} == {"sonnet", "haiku"}
+    # The runner made the tasks from the Agent tool calls and closed them with the subagents' answers.
     assert len(snap["tasks"]) == 4 and all(t["status"] == "completed" for t in snap["tasks"])
+    assert sorted(t["result_summary"] for t in snap["tasks"]) == [
+        "analyst result",
+        "executor result",
+        "researcher result",
+        "reviewer result",
+    ]
     assert snap["hierarchy"][0]["agent_id"] == root["id"] and len(snap["hierarchy"][0]["children"]) == 4
 
     events = client.get(f"/api/v1/runs/{run_id}/events?limit=500").json()["items"]
@@ -113,7 +120,6 @@ def test_e2e_fake_claude_through_real_mcp_server(session_factory, workspace_id, 
     assert ended["payload"]["exit_code"] == 0 and ended["payload"]["cancelled"] is False
     messages = client.get(f"/api/v1/runs/{run_id}/messages").json()["items"]
     assert any(m["message_type"] == "instruction" for m in messages)  # delegation from the stream
-    assert any(m["content"] == "researcher is halfway" for m in messages)  # from the MCP tool
     # Agent tool calls of subagents are attributed to the subagent (parent_tool_use_id).
     researcher = next(a for a in snap["agents"] if a["name"] == "researcher")
     assert any(e["event_type"] == "tool.started" and e["agent_id"] == researcher["id"] for e in events)
@@ -355,7 +361,10 @@ def test_agent_definitions_load_with_expected_models():
         "reviewer": "sonnet",
     }
     payload = json.loads(agents_json(defs))
-    assert payload["reviewer"]["disallowedTools"] == ["Edit", "Write", "NotebookEdit", "Bash", "Agent"]
+    # An explicit tools list: no Agent tool, no edits, and no Agent Fleet MCP tools in the subagent's context.
+    assert payload["reviewer"]["tools"] == ["Read", "Grep", "Glob"]
+    assert all("tools" in agent for agent in payload.values())
+    assert not any("agent-fleet" in tool for agent in payload.values() for tool in agent["tools"])
     with pytest.raises(ValueError):
         parse_markdown("no frontmatter")
 

@@ -26,17 +26,18 @@ from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunStatus
+from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunStatus, TaskStatus
 from ..core.redaction import redact_text, sanitize
-from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL
+from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL, TASK_TERMINAL
 from ..core.time import utcnow
 from ..database import session_scope
-from ..models import Agent, Run
+from ..models import Agent, Run, Task
 from ..repositories import scoped
 from ..services.agents import AgentService, safe_name
 from ..services.events import EventService
 from ..services.messages import MessageService
 from ..services.runs import RunService
+from ..services.tasks import TaskService
 from .plan_usage import update_plan_usage
 
 log = logging.getLogger(__name__)
@@ -148,6 +149,7 @@ class StreamMapper:
         self.state = StreamState()
         self.tool_uses: dict[str, tuple[str, str]] = {}  # tool_use_id -> (tool name, agent id)
         self.delegations: dict[str, str] = {}  # Agent tool_use_id -> subagent agent id
+        self.delegation_tasks: dict[str, str] = {}  # Agent tool_use_id -> task id
         self.usage: dict[str, dict[str, tuple[int, int]]] = {}  # agent id -> message id -> (input, output)
 
     # ------------------------------------------------------------------ entry point
@@ -381,6 +383,20 @@ class StreamMapper:
                 scoped.get_task(session, self.workspace_id, task_id, run.id)
         except Exception:
             task_id = None
+        if task_id is None and tool_use_id not in self.delegation_tasks:
+            # The runner records the task itself: the agents do not spend model calls on bookkeeping.
+            tasks = TaskService(session, self.workspace_id, EventSource.RUNNER)
+            task = tasks.create(
+                run.id,
+                (description or subagent_type)[:200],
+                redact_text(prompt, 4_000) or description or subagent_type,
+                agent.id,
+                created_by_agent_id=owner.id,
+            )
+            tasks.update_status(run.id, task.id, TaskStatus.IN_PROGRESS)
+            task_id = task.id
+        if task_id:
+            self.delegation_tasks[tool_use_id] = task_id
         MessageService(session, self.workspace_id, EventSource.RUNNER).send(
             run.id,
             owner.id,
@@ -418,7 +434,12 @@ class StreamMapper:
                 idempotency_key=f"stream:tool:{tool_use_id}:end",
             )
             sub_id = self.delegations.get(tool_use_id)
-            if sub_id and run.status not in RUN_TERMINAL:
+            if sub_id and run.status in RUN_TERMINAL and not _is_async_launch(block.get("content")):
+                # The orchestrator completed the run before the runner read this result from the stream:
+                # still keep the subagent's answer as its task result.
+                report = clean_subagent_result(_result_text(block.get("content")))
+                self._late_task_result(session, tool_use_id, failed, redact_text(report, SUBAGENT_RESULT_CHARS))
+            elif sub_id:
                 sub = session.get(Agent, sub_id)
                 if not failed and _is_async_launch(block.get("content")):
                     # A background subagent: the tool returned before the work. The agent keeps running;
@@ -434,6 +455,7 @@ class StreamMapper:
                         message=f"{sub.name} {'failed' if failed else 'finished'}",
                         idempotency_key=f"stream:tool:{tool_use_id}:agent-end",
                     )
+                self._finish_task(session, run, tool_use_id, sub, failed, full)
                 if sub is not None and full:
                     MessageService(session, self.workspace_id, EventSource.RUNNER).send(
                         run.id,
@@ -443,6 +465,33 @@ class StreamMapper:
                         receiver_agent_id=agent_id,
                         idempotency_key=f"stream:tool:{tool_use_id}:result",
                     )
+
+    def _late_task_result(self, session: Session, tool_use_id: str, failed: bool, report: str) -> None:
+        task_id = self.delegation_tasks.get(tool_use_id)
+        task = session.get(Task, task_id) if task_id else None
+        if task is None or task.status in TASK_TERMINAL:
+            return
+        now = utcnow()
+        task.status = TaskStatus.FAILED if failed else TaskStatus.COMPLETED
+        task.completed_at = now
+        if not failed:
+            task.result_summary = report or "The agent finished without a written report."
+            task.progress_percentage = 100
+
+    def _finish_task(
+        self, session: Session, run: Run, tool_use_id: str, agent: Agent | None, failed: bool, report: str
+    ) -> None:
+        """Close the delegated task with the subagent's final answer as its result."""
+        task_id = self.delegation_tasks.get(tool_use_id)
+        task = session.get(Task, task_id) if task_id else None
+        if task is None or agent is None or task.status in TASK_TERMINAL:
+            return
+        tasks = TaskService(session, self.workspace_id, EventSource.RUNNER)
+        if failed:
+            tasks.update_status(run.id, task.id, TaskStatus.FAILED)
+            return
+        summary = report or f"{agent.name} finished without a written report."
+        tasks.submit_result(run.id, task.id, agent.id, summary)
 
     # ------------------------------------------------------------------ plan usage
     def _plan_usage(self, session: Session, run: Run, message: dict[str, Any]) -> None:

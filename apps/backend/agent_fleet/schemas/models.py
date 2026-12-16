@@ -58,6 +58,11 @@ class RunCreate(BaseModel):
         default=False,
         description="Local coding mode: plan, your approval, then build. Needs AGENT_FLEET_LOCAL_CODING=true",
     )
+    coding_size: Literal["auto", "quick", "plan"] = Field(
+        default="auto",
+        description="Coding runs: quick = one Sonnet agent, no planning step; plan = Opus plans agents first; "
+        "auto = Agent Fleet picks one from the task",
+    )
     permission_policy: PermissionPolicy | None = Field(
         default=None, description="Default: AGENT_FLEET_DEFAULT_PERMISSION_POLICY (workspace_edit)"
     )
@@ -83,6 +88,17 @@ class RunFileRead(BaseModel):
     path: str = Field(description="Path relative to the run's working folder")
     size: int
     modified_at: datetime
+
+
+class RunLocationRead(BaseModel):
+    folder: str = Field(description="The run's working folder (absolute path)")
+    own_folder: bool = Field(description="True when Agent Fleet made the folder for this run")
+    git_branch: str | None = None
+    briefs_folder: str | None = Field(default=None, description="Folder of the agent briefs (coding runs)")
+
+
+class RunOpenFolder(BaseModel):
+    target: Literal["folder", "briefs"] = "folder"
 
 
 class RunContinue(BaseModel):
@@ -116,6 +132,7 @@ class RunRead(ORM):
     usage_limit_pct: int | None = None
     coding_mode: bool = False
     phase: str | None = None
+    quick_run: bool = Field(default=False, description="Coding run without a planning step (one agent)")
     git_branch: str | None = None
     paused_seconds: int = 0
     session_id: str | None

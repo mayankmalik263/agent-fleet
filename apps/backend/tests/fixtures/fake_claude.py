@@ -19,7 +19,6 @@ Scenario comes from FAKE_CLAUDE_SCENARIO:
 import asyncio
 import json
 import os
-import re
 import sys
 import time
 import uuid
@@ -108,12 +107,13 @@ def result(text: str, *, error: bool = False, subtype: str = "success") -> None:
 
 
 async def e2e(prompt: str) -> None:
+    """A normal run as real Claude Code does it now: the orchestrator delegates with the Agent tool (no MCP
+    bookkeeping; the runner records agents, tasks and results from the stream) and calls complete_run."""
     from mcp.client import Client
     from mcp.client.stdio import StdioServerParameters
 
-    run_id = re.search(r"run_id: ([0-9a-f-]{36})", prompt).group(1)
-    root = re.search(r"your agent_id: ([0-9a-f-]{36})", prompt).group(1)
     server = json.load(open(arg("--mcp-config"), encoding="utf-8"))["mcpServers"]["agent-fleet"]
+    run_id = server["env"]["AGENT_FLEET_RUN_ID"]
     params = StdioServerParameters(command=server["command"], args=server["args"], env=server["env"])
     init()
     assistant(
@@ -122,87 +122,33 @@ async def e2e(prompt: str) -> None:
         usage={"input_tokens": 20, "output_tokens": 7},
     )
     async with Client(params) as c:
-
-        async def call(name: str, args: dict) -> dict:
-            res = await c.call_tool(name, args)
-            assert not res.is_error, res.content
-            return res.structured_content
-
-        roles = [("researcher", "haiku"), ("analyst", "haiku"), ("executor", "sonnet"), ("reviewer", "sonnet")]
-        work = []
-        for role, model in roles:
-            agent = await call(
-                "register_agent",
-                {"run_id": run_id, "name": role, "role": role, "model_alias": model, "parent_agent_id": root},
-            )
-            task = await call(
-                "create_task",
-                {
-                    "run_id": run_id,
-                    "title": f"{role} task",
-                    "description": f"Do {role} work",
-                    "assigned_agent_id": agent["agent_id"],
-                    "created_by_agent_id": root,
-                },
-            )
-            work.append((role, agent["agent_id"], task["task_id"], f"toolu_{role}"))
-        # Delegate (Agent tool), as Claude Code would show it in the stream.
+        listed = sorted(t.name for t in (await c.list_tools()).tools)
+        assert listed == ["complete_run", "fail_run"], listed
+        roles = ["researcher", "analyst", "executor", "reviewer"]
         assistant(
             [
                 {
                     "type": "tool_use",
-                    "id": tid,
+                    "id": f"toolu_{role}",
                     "name": "Agent",
-                    "input": {
-                        "subagent_type": role,
-                        "description": f"{role} task",
-                        "prompt": (
-                            f"AGENT_FLEET_RUN_ID: {run_id}\nAGENT_FLEET_AGENT_ID: {aid}\n"
-                            f"AGENT_FLEET_TASK_ID: {task}\nGo."
-                        ),
-                    },
+                    "input": {"subagent_type": role, "description": f"{role} task", "prompt": f"Do {role} work."},
                 }
-                for role, aid, task, tid in work
+                for role in roles
             ],
             msg_id="msg_root_2",
+            usage={"input_tokens": 10, "output_tokens": 5},
         )
-        for role, aid, task, tid in work:
+        for role in roles:
+            tid = f"toolu_{role}"
             assistant(
                 [{"type": "tool_use", "id": f"{tid}_read", "name": "Read", "input": {"file_path": "README.md"}}],
                 parent=tid,
                 msg_id=f"msg_{role}",
             )
             tool_result(f"{tid}_read", "file text", parent=tid)
-            await call(
-                "update_task_status",
-                {"run_id": run_id, "task_id": task, "status": "in_progress", "progress_percentage": 50},
-            )
-            await call(
-                "send_agent_message",
-                {
-                    "run_id": run_id,
-                    "sender_agent_id": aid,
-                    "receiver_agent_id": root,
-                    "content": f"{role} is halfway",
-                    "message_type": "status",
-                    "task_id": task,
-                },
-            )
-            await call(
-                "submit_task_result",
-                {
-                    "run_id": run_id,
-                    "task_id": task,
-                    "agent_id": aid,
-                    "result_summary": f"{role} result",
-                    "result_payload": {"ok": True},
-                },
-            )
-            await call("update_agent_status", {"run_id": run_id, "agent_id": aid, "status": "completed"})
-            tool_result(tid, f"{role} finished")
-        snapshot = await call("get_run_snapshot", {"run_id": run_id})
-        assert len(snapshot["agents"]) == 5, snapshot["agents"]
-        await call("complete_run", {"run_id": run_id, "final_summary": "All four agents finished."})
+            tool_result(tid, f"{role} result")
+        res = await c.call_tool("complete_run", {"run_id": run_id, "final_summary": "All four agents finished."})
+        assert not res.is_error, res.content
     # Real Claude Code needs a few seconds after complete_run before it prints the final result.
     time.sleep(float(os.environ.get("FAKE_CLAUDE_RESULT_DELAY", "0")))
     result("All four agents finished.")

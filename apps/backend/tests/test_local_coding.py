@@ -51,7 +51,7 @@ def coding_run(factory, ws, folder: Path | None = None, **kw) -> str:
                 orchestrator_model="opus",
                 workspace_path=str(folder) if folder else None,
                 confirm_workspace_edit=folder is not None,
-                **kw,
+                **{"coding_size": "plan", **kw},
             )
         )
         return run.id
@@ -417,6 +417,7 @@ def test_api_config_folder_check_and_approvals(coding_on, client, session_factor
         json={
             "task_description": "Build",
             "coding_mode": True,
+            "coding_size": "plan",
             "orchestrator_model": "opus",
             "workspace_path": str(project),
             "confirm_workspace_edit": True,
@@ -486,7 +487,7 @@ def test_build_prompt_commits_only_after_passing_tests(coding_on, session_factor
     run_id = coding_run(session_factory, workspace_id)
     with session_scope(session_factory) as s:
         prompt = build_build_prompt(s.get(Run, run_id), "root-id", [], resumed=True)
-    assert "Commit only when the tester reported a real, passing test run" in prompt
+    assert "Commit only when a real test run in this build passed" in prompt
     assert "Never send the same command again" in prompt
     assert "Never push" in prompt
 

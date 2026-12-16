@@ -71,6 +71,35 @@ Typical flow: create_run (skip if you were given a run_id) -> register_agent for
 (or fail_run). Progress percentages are optional: report them only when you can measure them.
 """
 
+# Runs started by the Agent Fleet runner see only the tools of their phase. Every tool schema costs input
+# tokens on every model call, and the runner records agents, tasks and results from the stream itself.
+# No profile (interactive Claude Code with .mcp.json): all tools.
+TOOL_PROFILES: dict[str, frozenset[str]] = {
+    "run": frozenset({"complete_run", "fail_run"}),
+    "planning": frozenset({"define_agent", "remove_agent", "propose_plan", "complete_run", "fail_run"}),
+    "build": frozenset({"complete_run", "fail_run", "approve_tool_use"}),
+}
+PROFILE_INSTRUCTIONS = "Agent Fleet run tools. Report real results only."
+
+
+def apply_profile(mcp: MCPServer, profile: str | None) -> MCPServer:
+    """Keep only the tools of a run profile and leave out their output schemas (short text results are
+    enough for the model). Unknown or empty profile: no change."""
+    keep = TOOL_PROFILES.get(profile or "")
+    if keep is None:
+        return mcp
+    for info in list(mcp._tool_manager.list_tools()):
+        if info.name not in keep:
+            mcp.remove_tool(info.name)
+    mcp._lowlevel_server.instructions = PROFILE_INSTRUCTIONS
+    full_list = mcp.list_tools
+
+    async def lean_list() -> list[Any]:
+        return [tool.model_copy(update={"output_schema": None}) for tool in await full_list()]
+
+    mcp.list_tools = lean_list  # type: ignore[method-assign]
+    return mcp
+
 
 class RunCreated(BaseModel):
     run_id: str
@@ -344,9 +373,9 @@ def build_server(ctx: ToolContext) -> MCPServer:
         """Planning phase of a coding run: plan one agent for the build phase. Call again with the same
         name to change it. base_role: a fixed role (designer, coder, tester, reviewer, researcher, analyst,
         executor) or "custom" for a new kind of agent (then give tools). model: sonnet or haiku (never opus).
-        brief_markdown: the agent's complete, detailed instructions (Markdown, at least 1200 characters, with
-        the sections Goal, Project context, Files you own, Steps, Commands, Acceptance checks, Report, When
-        blocked). owned_files: files or folders that only this agent may edit (required for coders).
+        brief_markdown: the agent's exact instructions (Markdown, 400-12,000 characters, aim for 1,000-3,000,
+        with the sections Goal, Context, Files you own, Steps, Commands, Acceptance checks). owned_files: files
+        or folders that only this agent may edit (required for coders).
         skills: names from the allowed skills list in your prompt."""
         with ctx.session() as s:
             spec = PlanService(s, ctx.workspace_id, src).define_agent(
@@ -476,7 +505,7 @@ def main() -> None:
     upgrade()
     ctx = context_from_env()
     log.info("agent-fleet MCP server starting (stdio), workspace=%s bound_run=%s", ctx.workspace_id, ctx.bound_run_id)
-    build_server(ctx).run("stdio")
+    apply_profile(build_server(ctx), os.environ.get("AGENT_FLEET_MCP_PROFILE")).run("stdio")
 
 
 if __name__ == "__main__":

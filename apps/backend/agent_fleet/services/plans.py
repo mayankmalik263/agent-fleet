@@ -29,8 +29,9 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
 CUSTOM_ROLE = "custom"
 # Tools a custom agent may get. Never Agent (no nested delegation) and never more than the run allows.
 CUSTOM_TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "Bash", "WebSearch", "WebFetch")
-MIN_BRIEF_CHARS = 1_200
-MAX_BRIEF_CHARS = 60_000
+# Briefs are exact, not long: the agent reads its brief again on every model call (input tokens).
+MIN_BRIEF_CHARS = 400
+MAX_BRIEF_CHARS = 12_000
 # Each brief needs these sections (a Markdown heading that contains one of the words).
 BRIEF_SECTIONS: dict[str, tuple[str, ...]] = {
     "Goal": ("goal",),
@@ -39,30 +40,19 @@ BRIEF_SECTIONS: dict[str, tuple[str, ...]] = {
     "Steps": ("step",),
     "Commands": ("command",),
     "Acceptance checks": ("acceptance", "done"),
-    "Report": ("report",),
-    "When blocked": ("blocked",),
 }
 CODING_ROLES = ("coder",)
 
 CUSTOM_BASE_PROMPT = """You are a specialist agent in an Agent Fleet coding run. The orchestrator wrote your role
 and your brief for this task. Your brief (below) is your main instruction. Follow it exactly.
 
-Start of your prompt contains:
-AGENT_FLEET_RUN_ID, AGENT_FLEET_AGENT_ID (you), AGENT_FLEET_TASK_ID (your task).
-
-Report with the agent-fleet MCP tools (use the ids from your prompt):
-1. update_agent_status(run_id, agent_id, "running") and update_task_status(run_id, task_id, "in_progress").
-2. Do the work in your brief. Edit only the files that your brief gives you. Some commands wait for the
-   user's approval; a denied command is final, do not work around it.
+1. Read only what your brief names. Do not explore the rest of the project.
+2. Edit only the files that your brief gives you. Some commands wait for the user's approval; a denied
+   command is final, do not work around it.
 3. If skills were loaded for you, use them.
-4. submit_task_result(run_id, task_id, agent_id, result_summary, result_payload) with the result format that
-   your brief asks for (at least "deliverable", "changed_files" and "limitations"). Never claim a check
-   passed that you did not run.
-5. update_agent_status(run_id, agent_id, "completed").
-If you cannot finish, set the task and yourself to "failed" and explain why.
 
-Rules: stay inside your task and your files. No hidden reasoning or secrets in tool arguments. Your final
-answer is a short summary for the orchestrator."""
+Your final answer is your report (Agent Fleet records it): what you did, the changed files, each check you
+ran with its real result, and limitations. Never claim a check passed that you did not run."""
 
 
 def briefs_dir(run_id: str) -> Path:
@@ -153,11 +143,14 @@ class PlanService:
         brief = (brief_markdown or "").strip()
         if len(brief) < MIN_BRIEF_CHARS:
             raise ValidationFailedError(
-                f"The brief is too short ({len(brief)} characters). Write a detailed brief of at least "
-                f"{MIN_BRIEF_CHARS} characters: the agent knows nothing except what the brief says."
+                f"The brief is too short ({len(brief)} characters, minimum {MIN_BRIEF_CHARS}). The agent knows "
+                "nothing except its brief: give the exact files, signatures, commands and checks."
             )
         if len(brief) > MAX_BRIEF_CHARS:
-            raise ValidationFailedError(f"The brief is longer than {MAX_BRIEF_CHARS} characters")
+            raise ValidationFailedError(
+                f"The brief is too long ({len(brief)} characters, maximum {MAX_BRIEF_CHARS}). Keep it exact and "
+                "short (about 1,000-3,000 characters): the agent reads it again on every step."
+            )
         missing = missing_sections(brief)
         if missing:
             raise ValidationFailedError("The brief misses these sections (Markdown headings): " + ", ".join(missing))

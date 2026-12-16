@@ -76,6 +76,11 @@ class Run(Base):
     usage_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
     @property
+    def quick_run(self) -> bool:
+        """A quick coding run: one session does the task, without a planning step."""
+        return bool(self.coding_mode and (self.plan_json or {}).get("quick"))
+
+    @property
     def event_count(self) -> int:
         """Number of events in the run (sequence numbers have no gaps)."""
         return self.event_seq

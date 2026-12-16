@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 
 from ..core.enums import EventSource, RunSource, RunStatus, TaskStatus
+from ..core.errors import NotFoundError
 from ..models import Agent, AgentMessage, ApprovalRequest, Run, RunEvent, Task
 from ..repositories import scoped
 from ..schemas import (
@@ -17,6 +18,8 @@ from ..schemas import (
     RunCreate,
     RunFileRead,
     RunListItem,
+    RunLocationRead,
+    RunOpenFolder,
     RunRead,
     RunRetry,
     RunSnapshot,
@@ -41,6 +44,7 @@ def create_run(body: RunCreate, db: WriteDB, workspace_id: WorkspaceId) -> Run:
             workspace_path=body.workspace_path,
             orchestrator_model=body.orchestrator_model,
             coding_mode=body.coding_mode,
+            coding_size=body.coding_size,
             permission_policy=body.permission_policy,
             max_concurrent_agents=body.max_concurrent_agents,
             confirm_workspace_edit=body.confirm_workspace_edit,
@@ -80,6 +84,22 @@ def run_thread(run_id: str, db: DB, workspace_id: WorkspaceId) -> list[Run]:
 def list_run_files(run_id: str, db: DB, workspace_id: WorkspaceId) -> list[run_files.RunFile]:
     """Files in the run's working folder (for a user folder: only files changed during the run)."""
     return run_files.list_files(scoped.get_run(db, workspace_id, run_id))
+
+
+@router.get("/runs/{run_id}/location", response_model=RunLocationRead)
+def run_location(run_id: str, db: DB, workspace_id: WorkspaceId) -> run_files.RunLocation:
+    """Where the run's files are: the working folder, the Git branch and the briefs folder."""
+    return run_files.location(scoped.get_run(db, workspace_id, run_id))
+
+
+@router.post("/runs/{run_id}/open-folder", status_code=status.HTTP_204_NO_CONTENT)
+def open_run_folder(run_id: str, body: RunOpenFolder, db: DB, workspace_id: WorkspaceId) -> None:
+    """Open the run's folder (or its briefs folder) in the file manager. Only these two folders."""
+    where = run_files.location(scoped.get_run(db, workspace_id, run_id))
+    path = where.briefs_folder if body.target == "briefs" else where.folder
+    if path is None:
+        raise NotFoundError("This run has no briefs")
+    run_files.open_folder(path)
 
 
 @router.get("/runs/{run_id}/files/content", response_class=FileResponse)

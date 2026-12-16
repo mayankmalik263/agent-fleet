@@ -1,5 +1,6 @@
 """Run lifecycle: creation, state transitions, completion, failure, cancellation and snapshots."""
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +35,28 @@ MODEL_ALIASES = ("opus", "sonnet", "haiku")
 SUBAGENT_MODELS = ("sonnet", "haiku")
 MAX_TITLE = 200
 MAX_DESCRIPTION = 20_000
+# Coding runs: "quick" = one Sonnet session does the task (no planning step, no subagents); "plan" = the
+# orchestrator plans agents, the user approves, then they build; "auto" = Agent Fleet picks one.
+CODING_SIZES = ("auto", "quick", "plan")
+QUICK_MAX_CHARS = 700
+_BIG_TASK = re.compile(
+    r"\b(apps?|application|website|web ?site|dashboard|landing page|redesign|refactor\w*|from scratch|"
+    r"full[- ]stack|frontend|front-end|backend|back-end|database|authentication|login|several|multiple|"
+    r"pages|screens|ui|ux|design\w*|migrat\w*|architecture)\b",
+    re.IGNORECASE,
+)
+QUICK_PLAN = {"quick": True, "summary": "Quick run: one agent does the task, without a planning step.", "steps": []}
+
+
+def choose_coding_size(description: str) -> str:
+    """A cheap guess, no model call: short tasks without words of a big job are quick."""
+    if len(description) > QUICK_MAX_CHARS or _BIG_TASK.search(description):
+        return "plan"
+    return "quick"
+
+
+def is_quick(run: Run) -> bool:
+    return run.quick_run
 
 
 def _clean_text(value: str | None, field: str, limit: int, *, required: bool = True) -> str | None:
@@ -58,6 +81,8 @@ class NewRun:
     orchestrator_model: str | None = None
     # Local coding mode: plan first, the user approves, then build (needs AGENT_FLEET_LOCAL_CODING=true).
     coding_mode: bool = False
+    # Coding runs only: "auto", "quick" or "plan" (see CODING_SIZES).
+    coding_size: str = "auto"
     # None: AGENT_FLEET_DEFAULT_PERMISSION_POLICY.
     permission_policy: PermissionPolicy | None = None
     max_concurrent_agents: int | None = None
@@ -83,7 +108,13 @@ class RunService:
         assert description is not None
         title = _clean_text(data.title, "title", MAX_TITLE, required=False) or description.splitlines()[0][:80]
         settings = get_settings()
-        model = data.orchestrator_model or settings.default_orchestrator_model
+        if data.coding_size not in CODING_SIZES:
+            raise ValidationFailedError(f"coding_size must be one of: {', '.join(CODING_SIZES)}")
+        size = None
+        if data.coding_mode:
+            size = choose_coding_size(description) if data.coding_size == "auto" else data.coding_size
+        # A quick run needs no planner: Sonnet does the work (unless the user picked a model).
+        model = data.orchestrator_model or ("sonnet" if size == "quick" else settings.default_orchestrator_model)
         if model not in MODEL_ALIASES:
             raise ValidationFailedError(f"orchestrator_model must be one of: {', '.join(MODEL_ALIASES)}")
         if data.coding_mode and not settings.local_coding:
@@ -135,7 +166,8 @@ class RunService:
             orchestrator_model=model,
             max_concurrent_agents=max_agents,
             coding_mode=data.coding_mode,
-            phase=RunPhase.PLANNING.value if data.coding_mode else None,
+            phase=(RunPhase.BUILD.value if size == "quick" else RunPhase.PLANNING.value) if data.coding_mode else None,
+            plan_json=dict(QUICK_PLAN) if size == "quick" else None,
             paused_seconds=0,
             web_access=settings.allow_web_tools if data.web_access is None else data.web_access,
             retry_of_run_id=data.retry_of_run_id,
@@ -159,6 +191,7 @@ class RunService:
                 "permission_policy": policy.value,
                 "orchestrator_model": model,
                 "coding_mode": data.coding_mode,
+                "coding_size": size,
                 "web_access": run.web_access,
                 "retry_of_run_id": data.retry_of_run_id,
                 "continued_from_run_id": data.continued_from_run_id,
@@ -363,6 +396,7 @@ class RunService:
                 permission_policy=old.permission_policy,
                 max_concurrent_agents=old.max_concurrent_agents,
                 coding_mode=old.coding_mode,
+                coding_size="quick" if is_quick(old) else "plan",
                 # The user confirmed the edit policy for the original run.
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,

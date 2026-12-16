@@ -5,6 +5,8 @@ repository) shows only files changed since the run started, so the list stays ab
 """
 
 import os
+import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +33,38 @@ def _own_folder(run: Run, settings: Settings) -> bool:
         return True
     root = (settings.data_dir / "workspaces").resolve()
     return Path(run.workspace_path).resolve().is_relative_to(root)
+
+
+@dataclass
+class RunLocation:
+    folder: str
+    own_folder: bool
+    git_branch: str | None
+    briefs_folder: str | None
+
+
+def location(run: Run, settings: Settings | None = None) -> RunLocation:
+    """Where the run's files are: its working folder (and Git branch), and the folder of the agent briefs."""
+    settings = settings or get_settings()
+    briefs = settings.data_dir / "runs" / run.id / "briefs"
+    return RunLocation(
+        folder=str(run_folder(run.workspace_path, run.id, settings).resolve()),
+        own_folder=_own_folder(run, settings),
+        git_branch=run.git_branch,
+        briefs_folder=str(briefs.resolve()) if briefs.is_dir() and any(briefs.iterdir()) else None,
+    )
+
+
+def open_folder(path: str) -> None:
+    """Show a folder in the computer's file manager (the API listens on 127.0.0.1 only)."""
+    folder = Path(path)
+    if not folder.is_dir():
+        raise NotFoundError("The folder does not exist (any more)")
+    if sys.platform == "win32":
+        os.startfile(folder)  # noqa: S606
+    else:
+        opener = "open" if sys.platform == "darwin" else "xdg-open"
+        subprocess.Popen([opener, str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # noqa: S603
 
 
 def list_files(run: Run, settings: Settings | None = None) -> list[RunFile]:
