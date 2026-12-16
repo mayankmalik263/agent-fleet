@@ -103,8 +103,27 @@ When the user asks you to run or record an orchestration:
     agents' work). New Run: starting points, workspace edit and web access on, usage limit off.
   - Audience: people with their own Claude Pro/Max subscription and no API key; each person runs it locally.
   - CI: `.github/workflows/ci.yml` (backend on Ubuntu + Windows; web lint, types, tests, build, Playwright).
-- **Checks:** backend ruff + format clean, mypy, 123 pytest tests (122 pass, 1 opt-in real test skipped); web lint,
-  typecheck, 72 Vitest tests, 3 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
+  - **Local coding mode** (branch `feat/local-coding-mode`, plan `docs/plans/2026-12-16-local-coding-mode.md`).
+    Off unless `AGENT_FLEET_LOCAL_CODING=true` (the user's `.env` has it on, with Opus as default orchestrator,
+    8 allowed skills and `SKILL_MAX_MB=64` because `design-taste-frontend` is 39 MB). Flow: New Run "Coding mode"
+    -> phase `planning` (read-only session; the orchestrator calls `define_agent` per agent with a brief of
+    1,200+ chars and required sections, then `propose_plan`) -> phase `plan_review` (run `awaiting_approval`,
+    lease cleared; Panel D "Approve and start building" / "Ask for changes") -> phase `build` (resumes the same
+    session with `--resume`, a new agents.json with the planned agents, skills copied into
+    `data/runs/<id>/plugin` via `--plugin-dir`, Git branch `agent-fleet/<id8>`). Key files:
+    `services/workspace_paths.py` (`check_folder`), `runner/commands.py` (allow/ask/deny rules for every Bash
+    command), `services/approvals.py`, `services/plans.py`, `services/skills.py`, `mcp/server.py`
+    (`define_agent`, `remove_agent`, `propose_plan`, `approve_tool_use`), `runner/worker.py`
+    (`_prepare_coding`, `_make_branch`, plan_review in `_finish`), `api/routes_coding.py`, migration 0005.
+    The build uses `--permission-prompts host --permission-prompt-tool mcp__agent-fleet__approve_tool_use`;
+    the tool must return plain text JSON (`structured_output=False`); `MCP_TOOL_TIMEOUT` covers the 1-hour wait.
+    Paused time (`paused_seconds`, `waiting_since`) is not counted toward the 3-hour timeout. Fixed roles
+    `designer`, `coder`, `tester` are `codingOnly: true` (not loaded in normal runs). Saved agents live in
+    `data/agents/` and load only for coding runs. Dashboard: `features/runs/FolderField.tsx`,
+    `features/approvals/ApprovalsBanner.tsx` (in `app/layout.tsx`), `features/report/PlanReview.tsx`.
+    Tests read safe defaults from `tests/conftest.py`, not the user's `.env`.
+- **Checks:** backend ruff + format clean, mypy, 186 pytest tests (185 pass, 1 opt-in real test skipped); web lint,
+  typecheck, 82 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
   production build. Real Claude Code runs:
   three on 2026-11-24/25, the web-research retry `ef58a8db` on 2026-11-25, and on 2026-12-01 a one-prompt Haiku
   check that called `mcp__scrapling__make_request` (example.com worked, 127.0.0.1 was blocked), and the real
@@ -113,6 +132,15 @@ When the user asks you to run or record an orchestration:
   agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2026-12-16 — Built local coding mode on branch `feat/local-coding-mode` (5 commits, not pushed): backend
+  (folder check, command rules, approvals, plan service, skills plugin, two-phase worker, API, migration 0005),
+  dashboard (coding switch, folder field, approvals banner, plan view), tests, docs (README, SECURITY 3.13,
+  DESIGN 5c). Local DB migrated 0004 -> 0005 with equal row counts (backup in
+  `D:\Orchestrator\af-recovery\before-0005`). `.env`: local coding on, Opus default, 3-hour timeout, 6 agents.
+  Real run `9dc75965` in `D:\Projects\af-coding-test`: Opus planned 2 agents with 4-5k-character briefs
+  (about 3% of the 5-hour limit); the build made the branch and stopped at 2 approval requests. Fixes from it:
+  shell loops, build tools outside the project, here-document reason, Markdown underscores, step numbers.
 
 - 2026-12-16 — Wrote the plan for local coding mode (Opus plans and writes agent briefs, Sonnet builds,
   approvals in the dashboard, folder check, skills): `docs/plans/2026-12-16-local-coding-mode.md`. The user
@@ -186,9 +214,13 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- Local coding mode plan (`docs/plans/2026-12-16-local-coding-mode.md`) waits for the user's approval.
-  Step 0 must first confirm 4 Claude Code behaviours (permission prompt tool in -p mode, --resume with new
-  --agents, --plugin-dir skills with empty setting sources, the opus alias).
+- Local coding mode: run `9dc75965` waits for the user's answer to 2 command approvals in the dashboard
+  (auto mode does not let Claude approve them). After that: check the commit on `agent-fleet/9dc75965` in
+  `D:\Projects\af-coding-test` and the final answer. Not yet seen in a real run: "Ask for changes", the
+  designer with skills, a denied or expired approval, parallel coders.
+- Coding mode runs project tests and builds with the user's rights; a malicious project can do harm.
+- The approvals banner showed "Denied in 61 min" for a 60-minute limit (browser and server clocks differ).
+- Branch `feat/local-coding-mode` is not merged or pushed. Merge only when the user asks.
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).
@@ -197,8 +229,8 @@ When the user asks you to run or record an orchestration:
   move them to newer major versions.
 - The Scrapling guard and `download_file` check the URLs an agent gives (DNS is checked, then fetched again,
   so DNS rebinding is not fully covered). A browser session page can still load local addresses with JavaScript.
-- Shell commands stay limited (Bash allowlist: git status/diff/log). Runs cannot run Python on downloaded data;
-  in run `e89b65c4` the agent computed averages by hand after a denied command.
+- Outside coding mode, shell commands stay limited (Bash allowlist: git status/diff/log). Such runs cannot run
+  Python on downloaded data; in run `e89b65c4` the agent computed averages by hand after a denied command.
 - `D:\Orchestrator\.claude\launch.json` starts the API and dashboard for the app's browser pane (session folder).
 
 - `next dev` listens on all network interfaces (it prints a Network URL). The API stays on 127.0.0.1.
@@ -207,7 +239,6 @@ When the user asks you to run or record an orchestration:
 
 - If a live runner cannot write to the database when it fails a run, recovery waits until its heartbeat is stale.
 - `pnpm setup` runs pnpm's own built-in command; use `scripts\setup.ps1` or `pnpm run setup`.
-- Approvals beyond the workspace-edit confirmation (`awaiting_approval`, `approval.requested`) are modelled but not used.
 - The Graphify integration is untested with a real Graphify installation (not installed here).
 - Dashboard: graph nodes cannot open the inspector with the keyboard. Browser tests cover only 3 flows.
 - The Anthropic API (BYOK) provider is a documented design only; it does not execute.

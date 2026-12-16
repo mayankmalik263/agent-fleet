@@ -9,6 +9,11 @@
   earlier turns, request bubble, Markdown answer, run files (`RunFiles.tsx`), follow-up box
   (`Conversation.tsx`), folded agents' work; Retry run / with web access / without the limit. Header: Claude
   account chip and usage card (`features/usage/`). New Run: starting points, usage limit switch (off).
+  Local coding mode (only when `GET /api/v1/config` says `local_coding`): New Run "Coding mode" switch and
+  `features/runs/FolderField.tsx` (debounced folder check, Git status, "Start Git here", recent folders);
+  `features/approvals/ApprovalsBanner.tsx` on every page (in `app/layout.tsx`; polls every 2 s, Allow/Deny,
+  tab title flash, browser notifications); `features/report/PlanReview.tsx` in Panel D (plan, agents, briefs,
+  Approve / Ask for changes / Copy briefs / Save this agent).
 - **Stack:** Next.js 16.4.6 (App Router, Turbopack), React 19.3.1, TypeScript 6.0.3 (strict),
   Tailwind CSS 4.3.5, `@xyflow/react` 13.0.3, TanStack React Query 5.108.4, lucide-react 1.78.0.
   Tests: Vitest 5.1.1 + Testing Library + jsdom 31; Playwright 1.65.1 browser tests in `e2e/` (API answered
@@ -36,6 +41,11 @@
   - Our CSS loads before React Flow CSS so the `@layer` order puts `xyflow` above Tailwind base.
 
 ## Change log
+
+- 2026-12-16 — Local coding mode screens: coding switch and folder field in New Run, approvals banner, plan view
+  in Panel D, phase and Git branch in the run line, Opus in the model list (defaults from `/config`). Markdown
+  no longer turns underscores inside words into italics. Tests: `tests/localCoding.test.tsx`, one more
+  Playwright flow. Checks: lint, typecheck, 82 tests, 4 browser tests, build.
 
 - 2026-12-01 — Run files list, follow-up box and earlier turns, usage limit switch and "Retry without the
   limit", Simple view (default) and starting points, Claude account chip, Playwright tests (`e2e/`,
@@ -69,4 +79,4 @@
 - ESLint 10 gives peer warnings for `eslint-plugin-import`, `-react`, `-jsx-a11y` (documented by Next.js).
 - Keyboard users open the inspector from the timeline lanes, the agent search (Enter) or the Agents page;
   React Flow node focus + Enter does not open it.
-- No end-to-end browser tests (Playwright) yet.
+- Browser tests cover 4 flows only (test data, no real API).
