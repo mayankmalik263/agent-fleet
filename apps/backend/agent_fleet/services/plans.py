@@ -21,6 +21,7 @@ from ..core.time import utcnow
 from ..models import Run, RunAgentSpec
 from ..repositories import scoped
 from ..runner.agent_defs import AgentDefinition, load_definitions, saved_agents_dir, to_markdown
+from ..runner.coding_rules import CODING_RULES
 from . import skills as skill_service
 from .events import EventService
 from .runs import SUBAGENT_MODELS
@@ -43,7 +44,8 @@ BRIEF_SECTIONS: dict[str, tuple[str, ...]] = {
 }
 CODING_ROLES = ("coder",)
 
-CUSTOM_BASE_PROMPT = """You are a specialist agent in an Agent Fleet coding run. The orchestrator wrote your role
+CUSTOM_BASE_PROMPT = (
+    """You are a specialist agent in an Agent Fleet coding run. The orchestrator wrote your role
 and your brief for this task. Your brief (below) is your main instruction. Follow it exactly.
 
 1. Read only what your brief names. Do not explore the rest of the project.
@@ -52,7 +54,18 @@ and your brief for this task. Your brief (below) is your main instruction. Follo
 3. If skills were loaded for you, use them.
 
 Your final answer is your report (Agent Fleet records it): what you did, the changed files, each check you
-ran with its real result, and limitations. Never claim a check passed that you did not run."""
+ran with its real result, and limitations. Never claim a check passed that you did not run.
+
+"""
+    + CODING_RULES
+)
+
+
+MAX_PLAN_QUESTIONS = 3
+
+
+def _clean_list(items: list[str] | None, limit: int) -> list[str]:
+    return [redact_text(i.strip(), 1_000) for i in (items or []) if i and i.strip()][:limit]
 
 
 def briefs_dir(run_id: str) -> Path:
@@ -228,7 +241,14 @@ class PlanService:
         self.session.delete(spec)
         Path(spec.brief_path).unlink(missing_ok=True)
 
-    def propose(self, run_id: str, summary: str, steps: list[str]) -> Run:
+    def propose(
+        self,
+        run_id: str,
+        summary: str,
+        steps: list[str],
+        assumptions: list[str] | None = None,
+        questions: list[str] | None = None,
+    ) -> Run:
         run = self._planning_run(run_id)
         summary = (summary or "").strip()
         if len(summary) < 20:
@@ -243,6 +263,8 @@ class PlanService:
             {
                 "summary": redact_text(summary, 20_000),
                 "steps": [redact_text(s, 2_000) for s in clean_steps[:60]],
+                "assumptions": _clean_list(assumptions, 10),
+                "questions": _clean_list(questions, MAX_PLAN_QUESTIONS),
                 "proposed_at": utcnow().isoformat(),
             }
         )
@@ -289,6 +311,8 @@ class PlanService:
             "summary": plan.get("summary"),
             "steps": plan.get("steps") or [],
             "revisions": plan.get("revisions") or [],
+            "assumptions": plan.get("assumptions") or [],
+            "questions": plan.get("questions") or [],
             "agents": agents,
             "git_branch": run.git_branch,
         }

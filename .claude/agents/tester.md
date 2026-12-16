@@ -3,6 +3,7 @@ name: tester
 description: Writes and runs tests for a coding task, checks the acceptance criteria, and reports each failure with the exact command and output so a coder can fix it. Changes only test files. Use after the coders finish.
 model: haiku
 codingOnly: true
+rules: testing
 tools: Read, Grep, Glob, Edit, Write, Bash, Skill
 maxTurns: 80
 ---

@@ -1,6 +1,6 @@
 "use client";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronRight, ClipboardCopy, FileCode2, Loader2, MessageSquarePlus, Save } from "lucide-react";
+import { Check, ChevronRight, ClipboardCopy, FileCode2, HelpCircle, Loader2, MessageSquarePlus, Save } from "lucide-react";
 import { useState } from "react";
 import { Markdown } from "@/components/ui/Markdown";
 import { queryKeys, usePlan } from "@/hooks/queries";
@@ -81,6 +81,29 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
             <li key={i}>{stepText(step)}</li>
           ))}
         </ol>
+      ) : null}
+      {plan.questions?.length ? (
+        <div role="note" aria-label="Questions for you" className="rounded-md border border-yellow/50 bg-yellow/10 px-3 py-2 text-[12px]">
+          <h4 className="mb-1 flex items-center gap-1.5 font-medium text-fg">
+            <HelpCircle aria-hidden size={13} className="text-yellow" /> Questions for you
+          </h4>
+          <ol className="list-decimal pl-5 text-fg-2">
+            {plan.questions.map((q, i) => (
+              <li key={i}>{q}</li>
+            ))}
+          </ol>
+          <p className="mt-1 text-fg-3">The plan uses the simplest answer. To change it, answer with &ldquo;Ask for changes&rdquo;.</p>
+        </div>
+      ) : null}
+      {plan.assumptions?.length ? (
+        <div aria-label="Assumptions">
+          <h4 className="af-label mb-1">Assumptions</h4>
+          <ul className="list-disc pl-5 text-[12px] text-fg-2">
+            {plan.assumptions.map((a, i) => (
+              <li key={i}>{a}</li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       <div>
         <h4 className="af-label mb-1.5">Agents ({plan.agents.length})</h4>

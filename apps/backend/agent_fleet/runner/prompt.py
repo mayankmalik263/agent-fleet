@@ -5,6 +5,7 @@ quoting limits). It gives Claude Code the run context and the Agent Fleet report
 from ..core.enums import PermissionPolicy
 from ..models import Run, RunAgentSpec
 from .agent_defs import AgentDefinition
+from .coding_rules import CODING_RULES, QUICK_CHECK
 
 POLICY_TEXT = {
     PermissionPolicy.READ_ONLY: "read-only: you and your subagents may read and search files in the working "
@@ -130,8 +131,9 @@ behavior (inputs, outputs, errors, edge cases). Describe the code; do not write 
 The exact commands to run (tests, build, lint) and the expected result.
 
 # Acceptance checks
-Concrete, checkable statements that say the work is done. Then a budget, for example: Finish in about 6 tool
-calls; do not explore the project."""
+Checkable statements, each with its check: a command and the expected result, or a test to write ("write a
+test that fails without the fix, then make it pass"). Name the edge cases (empty, zero, limits, rounding).
+Then a budget, for example: Finish in about 6 tool calls; do not explore the project."""
 
 
 def _skills_text(skills: list[tuple[str, str]]) -> str:
@@ -158,23 +160,31 @@ def build_planning_prompt(
   conversation: the agents you define become subagents, and you start them.
 
 YOUR JOB
-1. Read what the task touches: the relevant code, its tests, and how to build and test. Read with purpose;
-   do not read the whole project.
-2. Split the work into as FEW agents as the job needs. A small change needs one coder (and maybe a tester).
+1. Read what the task touches: the relevant code, its callers, its tests, and how to build and test. Read
+   with purpose; do not read the whole project.
+2. Think before you plan. Write down your assumptions where the task is not explicit. If the task can mean
+   two different things, or something important is missing, add up to 3 short questions for the user and
+   plan for the simplest reasonable answer meanwhile. If a simpler approach than the one asked for exists,
+   say so in the summary. Plan the smallest complete change: no features, options or dependencies that
+   the task does not ask for; never cut input checks, error handling, security or tests.
+3. Split the work into as FEW agents as the job needs. A small change needs one coder (and maybe a tester).
    Parallel coders must own different files.
-3. Define each agent with define_agent(run_id, name, base_role, model, description, brief_markdown,
+4. Define each agent with define_agent(run_id, name, base_role, model, description, brief_markdown,
    owned_files, tools, skills). Fixed roles for base_role: {_agent_names(defs)}; or "custom" with a tools list.
    model: sonnet for designer, coders, reviewer and custom builders; haiku for the tester, research and very
    small tasks. NEVER opus. Give every file to ONE writing agent (owned_files); Agent Fleet refuses overlaps.
    {_skills_text(skills)}
-4. THE BRIEF DOES THE THINKING. You read the code once, so the agent does not have to. Each brief must be
+5. THE BRIEF DOES THE THINKING. You read the code once, so the agent does not have to. Each brief must be
    EXACT: real paths, exact signatures and data shapes, the snippets of existing code it needs, the exact
    commands and expected results, and a tool-call budget. Exact, not long: aim for 1,000-3,000 characters
    (Agent Fleet refuses under 400 or over 12,000). The agent reads its brief on every step. Do not paste the
    full code you want: describe it precisely. Sections (Markdown headings):
 {BRIEF_TEMPLATE}
-5. Call propose_plan(run_id, summary, steps): what will be built, the order, what runs in parallel, the checks.
-6. Then STOP with one short line. Do not call complete_run. Do not start agents.
+   The agents already follow shared coding rules (smallest complete change, edge cases, tests); do not
+   repeat them in the briefs. Do not plan a reviewer: Agent Fleet adds a code-reviewer to every build.
+6. Call propose_plan(run_id, summary, steps, assumptions, questions): what will be built, the order, what
+   runs in parallel, the checks, and your assumptions and questions (empty lists when there are none).
+7. Then STOP with one short line. Do not call complete_run. Do not start agents.
 If the task needs no code changes (for example a question about the project), answer it with
 complete_run(run_id, final_summary) instead.
 Do not put secrets or hidden reasoning in tool arguments.
@@ -223,14 +233,19 @@ def build_quick_prompt(run: Run, earlier: list[Run] | None = None) -> str:
 
 HOW TO WORK
 1. Do the task yourself. Do not start subagents.
-2. Read only the files the task touches. Do not explore the rest of the project.
-3. Make the change, then run the project's tests (or a quick check if there are none).
-4. {APPROVAL_TEXT}
-5. {COMMIT_TEXT}
-6. Finish with complete_run(run_id, final_summary): a short chat answer with what changed, the files, the
-   commands and their real results, the branch, and what is still open. Use fail_run only when nothing
+2. Read the files the task touches and their callers. Do not explore the rest of the project.
+3. Make the change and its tests, then run the project's whole test suite (or a quick check if there are
+   no tests).
+4. {QUICK_CHECK}
+5. {APPROVAL_TEXT}
+6. {COMMIT_TEXT}
+7. Finish with complete_run(run_id, final_summary): a short chat answer with what changed, the files, the
+   commands and their real results, the branch, your assumptions where the task was not explicit, and what
+   is still open. Use fail_run only when nothing
    useful was done.
 Do not put secrets or hidden reasoning in tool arguments.
+
+{CODING_RULES}
 
 {conversation_text(earlier or [])}TASK TITLE: {run.title}
 
@@ -265,10 +280,14 @@ HOW TO RUN THE BUILD
 2. {APPROVAL_TEXT}
 3. If the tester reports failures, send the exact failures to the coder who owns the files (a new Agent
    call), then run the tester again. At most 2 fix rounds; then report what still fails.
-4. Run the reviewer last, if you planned one.
+4. Then ALWAYS start the code-reviewer (subagent_type "code-reviewer"). Its prompt: the task in one or two
+   sentences, the plan's acceptance checks, and the agents' reports in short. If it lists "Must fix"
+   findings, send them to the coder who owns the files, once, and run the tests again. Do not start the
+   reviewer a second time.
 5. {COMMIT_TEXT}
 6. Finish with complete_run(run_id, final_summary): a chat answer with what was built, the files, the
-   commands and real test results, the branch, and what is still open. Use fail_run only when nothing
+   commands and real test results, the review verdict and what was fixed, the branch, and what is still
+   open. Use fail_run only when nothing
    useful was done.
 Do not put secrets or hidden reasoning in tool arguments.
 """

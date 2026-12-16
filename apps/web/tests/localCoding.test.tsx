@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApprovalsBanner, approvalCommand, timeLeft } from "@/features/approvals/ApprovalsBanner";
@@ -188,6 +188,16 @@ describe("Approvals banner", () => {
 
 describe("Plan review", () => {
   const reviewRun = makeRun({ id: "run-1", status: "awaiting_approval", coding_mode: true, phase: "plan_review", workspace_path: "D:\\code\\app" });
+
+  it("shows the orchestrator's questions and assumptions", async () => {
+    mockFetch({
+      "GET /api/v1/runs/run-1/plan": plan({ questions: ["Should codes stack?"], assumptions: ["Prices are Decimal"] }),
+    });
+    renderWithClient(<PlanReview run={reviewRun} />);
+    const questions = await screen.findByRole("note", { name: "Questions for you" });
+    expect(within(questions).getByText("Should codes stack?")).toBeInTheDocument();
+    expect(screen.getByText("Prices are Decimal")).toBeInTheDocument();
+  });
 
   it("shows the agents and briefs, saves a custom agent and approves", async () => {
     const user = userEvent.setup();

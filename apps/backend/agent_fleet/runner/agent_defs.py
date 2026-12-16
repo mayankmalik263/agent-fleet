@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core.config import REPO_ROOT, get_settings
+from .coding_rules import RULES
 
 AGENTS_DIR = REPO_ROOT / ".claude" / "agents"
 _LIST_FIELDS = {"tools", "disallowedTools", "skills"}
@@ -66,6 +67,9 @@ def load_definitions(
         definition = parse_markdown(path.read_text(encoding="utf-8"))
         if str(definition.fields.get("codingOnly", "")).lower() == "true" and not coding:
             continue
+        rules = RULES.get(str(definition.fields.get("rules", "")))
+        if rules:  # `rules: coding|testing|review` adds the shared quality rules (runner/coding_rules.py)
+            definition.prompt = f"{definition.prompt}\n\n{rules}"
         defs[definition.name] = definition
     saved = saved_agents_dir()
     if coding and include_saved and directory == AGENTS_DIR and saved.is_dir():

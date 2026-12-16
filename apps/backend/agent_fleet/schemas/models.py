@@ -277,6 +277,8 @@ class PlanRead(BaseModel):
     summary: str | None
     steps: list[str]
     revisions: list[dict[str, Any]]
+    assumptions: list[str] = []
+    questions: list[str] = []
     agents: list[AgentSpecRead]
     git_branch: str | None
 

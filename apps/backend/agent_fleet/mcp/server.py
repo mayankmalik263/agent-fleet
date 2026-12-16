@@ -393,12 +393,21 @@ def build_server(ctx: ToolContext) -> MCPServer:
 
     @mcp.tool()
     @_tool_errors
-    def propose_plan(run_id: str, summary: str, steps: list[str]) -> dict[str, Any]:
+    def propose_plan(
+        run_id: str,
+        summary: str,
+        steps: list[str],
+        assumptions: list[str] | None = None,
+        questions: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Planning phase of a coding run: give the plan to the user for review. Define all agents first.
-        After this call, stop: end your turn with a short note. The user approves the plan or asks for
-        changes; the build phase starts only after approval."""
+        assumptions: what you assumed where the task is not explicit. questions: at most 3 questions for the
+        user when the task is unclear (the user answers with "Ask for changes"). After this call, stop: end
+        your turn with a short note. The build phase starts only after the user approves."""
         with ctx.session() as s:
-            run = PlanService(s, ctx.workspace_id, src).propose(ctx.check_run(run_id), summary, steps)
+            run = PlanService(s, ctx.workspace_id, src).propose(
+                ctx.check_run(run_id), summary, steps, assumptions, questions
+            )
             return {"status": "waiting_for_user_review", "phase": run.phase}
 
     @mcp.tool(structured_output=False)

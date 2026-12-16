@@ -70,7 +70,7 @@ def test_every_agent_has_a_small_tool_list_and_short_prompt():
     for name, agent in payload.items():
         assert "Agent" not in agent["tools"], name
         assert not any(tool.startswith("mcp__agent-fleet") for tool in agent["tools"]), name
-        assert len(agent["prompt"]) < 2_000, name
+        assert len(agent["prompt"]) < 4_500, name  # role text + the shared quality rules
     assert payload["tester"]["model"] == "haiku"
 
 
@@ -89,9 +89,9 @@ def test_prompts_stay_short(coding_on, session_factory, workspace_id):  # noqa: 
         assert "register_agent" not in text and "create_task" not in text
         assert "AGENT_FLEET_AGENT_ID" not in text
     assert len(normal) < 4_000
-    assert len(planning) < 6_000
-    assert len(build) < 3_500
-    assert len(quick) < 3_000
+    assert len(planning) < 7_000
+    assert len(build) < 4_000
+    assert len(quick) < 5_000
 
 
 # ---------------------------------------------------------------------- quick coding runs
@@ -246,3 +246,63 @@ def test_runner_checks_claude_code_again_before_it_fails_a_run(session_factory, 
     asyncio.run(claim_and_execute(runner))
     assert answers == []
     assert "not ready" not in (get_run(session_factory, run_id).error_message or "")
+
+
+# ---------------------------------------------------------------------- quality rules (ponytail, Karpathy)
+def test_quality_rules_reach_the_coding_agents():
+    from agent_fleet.runner.coding_rules import CODING_RULES, REVIEW_RULES, TEST_RULES
+    from agent_fleet.services.plans import CUSTOM_BASE_PROMPT
+
+    payload = json.loads(agents_json(load_definitions(coding=True)))
+    assert CODING_RULES in payload["coder"]["prompt"]
+    assert TEST_RULES in payload["tester"]["prompt"]
+    reviewer = payload["code-reviewer"]
+    assert REVIEW_RULES in reviewer["prompt"] and reviewer["model"] == "sonnet"
+    assert "Edit" not in reviewer["tools"] and "Write" not in reviewer["tools"]  # reviews, changes nothing
+    assert "rules" not in reviewer  # an Agent Fleet field, not passed to Claude Code
+    assert CODING_RULES in CUSTOM_BASE_PROMPT
+    # Normal runs do not load the coding roles or their rules.
+    assert "code-reviewer" not in load_definitions(coding=False)
+
+
+def test_prompts_ask_for_assumptions_review_and_self_check(coding_on, session_factory, workspace_id):  # noqa: F811
+    from agent_fleet.runner.coding_rules import CODING_RULES
+
+    run_id = coding_run(session_factory, workspace_id)
+    with session_scope(session_factory) as s:
+        run = s.get(Run, run_id)
+        planning = build_planning_prompt(run, "root", load_definitions(coding=True), [])
+        build = build_build_prompt(run, "root", [], resumed=True)
+        quick = build_quick_prompt(run)
+    assert "assumptions" in planning and "questions" in planning and "Do not plan a reviewer" in planning
+    assert "ALWAYS start the code-reviewer" in build and "review verdict" in build
+    assert CODING_RULES in quick and "git diff" in quick and "assumptions" in quick
+
+
+def test_plan_keeps_assumptions_and_at_most_three_questions(coding_on, session_factory, workspace_id):  # noqa: F811
+    from agent_fleet.services.plans import PlanService
+
+    from .test_local_coding import BRIEF
+
+    run_id = coding_run(session_factory, workspace_id)
+    with session_scope(session_factory) as s:
+        plans = PlanService(s, workspace_id, EventSource.MCP)
+        plans.define_agent(run_id, "coder-a", "coder", "sonnet", "Builds the thing.", BRIEF, ["src/"])
+        plans.propose(
+            run_id,
+            "A plan of at least twenty characters.",
+            ["Code"],
+            ["Prices are Decimal"],
+            ["Q1", "Q2", "Q3", "Q4", " "],
+        )
+        plan = plans.read(run_id)
+    assert plan["assumptions"] == ["Prices are Decimal"]
+    assert plan["questions"] == ["Q1", "Q2", "Q3"]
+
+
+def test_rules_send_file_changes_through_edit_and_write():
+    """A shell append (cat >> file <<EOF) waits for the user; both runs of the shop test stopped on it."""
+    from agent_fleet.runner.coding_rules import CODING_RULES, TEST_RULES
+
+    for rules in (CODING_RULES, TEST_RULES):
+        assert "only with the Edit and Write tools" in rules

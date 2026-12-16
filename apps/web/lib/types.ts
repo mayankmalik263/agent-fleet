@@ -278,6 +278,10 @@ export interface PlanRead {
   summary: string | null;
   steps: string[];
   revisions: JsonObject[];
+  /** What the orchestrator assumed where the task is not explicit. */
+  assumptions?: string[];
+  /** Up to 3 questions for you; answer them with "Ask for changes". */
+  questions?: string[];
   agents: AgentSpecRead[];
   git_branch: string | null;
 }
