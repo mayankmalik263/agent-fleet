@@ -122,7 +122,7 @@ When the user asks you to run or record an orchestration:
     `data/agents/` and load only for coding runs. Dashboard: `features/runs/FolderField.tsx`,
     `features/approvals/ApprovalsBanner.tsx` (in `app/layout.tsx`), `features/report/PlanReview.tsx`.
     Tests read safe defaults from `tests/conftest.py`, not the user's `.env`.
-- **Checks:** backend ruff + format clean, mypy, 186 pytest tests (185 pass, 1 opt-in real test skipped); web lint,
+- **Checks:** backend ruff + format clean, mypy, 188 pytest tests (187 pass, 1 opt-in real test skipped); web lint,
   typecheck, 82 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
   production build. Real Claude Code runs:
   three on 2026-11-24/25, the web-research retry `ef58a8db` on 2026-11-25, and on 2026-12-01 a one-prompt Haiku
@@ -144,7 +144,10 @@ When the user asks you to run or record an orchestration:
   Later in that run: nobody answered, so the coder's and tester's requests expired after 1 hour (works as
   designed), and the orchestrator asked twice to commit untested code. The build prompt
   (`runner/prompt.py`) now says: commit only after a real passing test run, once, and never repeat a waiting
-  or denied command.
+  or denied command. The run then ended as "failed": `complete_run` came while a commit request still waited,
+  and the state machine did not allow awaiting_approval -> completed. Fixed in `core/state_machine.py`
+  (test `test_run_completes_while_an_approval_waits`). The agents' work is real: slugify, 23 tests (all pass
+  when run by hand), README section; uncommitted on `agent-fleet/9dc75965`.
 
 - 2026-12-16 — Wrote the plan for local coding mode (Opus plans and writes agent briefs, Sonnet builds,
   approvals in the dashboard, folder check, skills): `docs/plans/2026-12-16-local-coding-mode.md`. The user
@@ -218,15 +221,14 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- Local coding mode: run `9dc75965` waits for the user's answer to 2 command approvals in the dashboard
-  (auto mode does not let Claude approve them). After that: check the commit on `agent-fleet/9dc75965` in
-  `D:\Projects\af-coding-test` and the final answer. Not yet seen in a real run: "Ask for changes", the
-  designer with skills, a denied or expired approval, parallel coders.
+- Local coding mode: test run `9dc75965` ended (no approvals answered; its changes stay uncommitted on
+  `agent-fleet/9dc75965` in `D:\Projects\af-coding-test`). Next: a new run with the fixes, where the user
+  answers the approvals. Not yet seen in a real run: an approved command, "Ask for changes", the designer
+  with skills, parallel coders. Auto mode does not let Claude approve agent commands.
 - Coding mode runs project tests and builds with the user's rights; a malicious project can do harm.
 - The approvals banner showed "Denied in 61 min" for a 60-minute limit (browser and server clocks differ).
 - Branch `feat/local-coding-mode` is not merged or pushed. Merge only when the user asks.
-- The API and dashboard run in the app's browser pane, and the runner runs in the background, for run `9dc75965`.
-  Restart them to load the last fix commit (`b60f542`); the running build still uses the older command rules.
+- Restart the API (`pnpm dev`) before the next coding run: it may still hold the older code.
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).

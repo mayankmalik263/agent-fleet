@@ -489,3 +489,25 @@ def test_build_prompt_commits_only_after_passing_tests(coding_on, session_factor
     assert "Commit only when the tester reported a real, passing test run" in prompt
     assert "Never send the same command again" in prompt
     assert "Never push" in prompt
+
+
+def test_run_completes_while_an_approval_waits(coding_on, session_factory, workspace_id):
+    """Run 9dc75965: complete_run came while a commit request waited, and the run failed."""
+    run_id = coding_run(session_factory, workspace_id)
+    with session_scope(session_factory) as s:
+        run = s.get(Run, run_id)
+        run.status = RunStatus.RUNNING
+        run.phase = RunPhase.BUILD.value
+    with session_scope(session_factory) as s:
+        ApprovalService(s, workspace_id, EventSource.MCP).request(
+            run_id, "Bash", {"command": "git commit -m x"}, "git commit -m x", "git commit changes the repository"
+        )
+        assert s.get(Run, run_id).status == RunStatus.AWAITING_APPROVAL
+    with session_scope(session_factory) as s:
+        run = RunService(s, workspace_id, EventSource.MCP).complete(run_id, "Done, nothing committed.")
+        assert run.status == RunStatus.COMPLETED and run.waiting_since is None
+    with session_scope(session_factory) as s:
+        approvals = s.scalars(
+            select(ApprovalRequest).where(ApprovalRequest.run_id == run_id, ApprovalRequest.action_type == "tool_use")
+        ).all()
+        assert [a.status for a in approvals] == [ApprovalStatus.REJECTED]
