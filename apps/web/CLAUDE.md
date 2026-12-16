@@ -42,6 +42,13 @@
 
 ## Change log
 
+- 2026-12-16 — ApprovalsBanner: `outlineCommand()` folds here-document text in long commands, Allow/Deny
+  come before the command, "Show the full command (N lines)" toggles the full text, the command box and the
+  banner have a height limit. 2 tests; 86 tests pass. Not seen live: no approval waited at that time.
+
+- 2026-12-16 — PlanReview shows "Questions for you" (yellow note) and "Assumptions" from the plan
+  (`PlanRead.questions`, `assumptions`). Test in `tests/localCoding.test.tsx`. 84 tests pass.
+
 - 2026-12-16 — Token diet screens: New Run "How big is the job?" (Decide for me / Quick / Plan first; sends
   `coding_size`, and `orchestrator_model: null` when the user did not pick a model), Panel D "Where your
   files are" (`features/report/RunLocation.tsx`: folder, branch, briefs, Copy path, Open folder) and "Who

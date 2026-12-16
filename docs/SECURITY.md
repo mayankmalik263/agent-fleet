@@ -239,6 +239,11 @@ Off unless `AGENT_FLEET_LOCAL_CODING=true`. Plan: [plans/2026-12-16-local-coding
 - **Skills.** Only skills in `AGENT_FLEET_ALLOWED_SKILLS` are copied (not linked) into the run folder, up to
   `AGENT_FLEET_SKILL_MAX_MB` each.
 
+- **Code review.** Every planned build ends with the `code-reviewer` role: Read, Grep, Glob and Bash only (no
+  Edit or Write), and its Bash commands pass the same command rules as all other agents.
+- **Quality rules.** Coder, tester, custom agents and quick runs follow `runner/coding_rules.py`: no new
+  dependencies, never cut input checks, error handling or security, and change files only with Edit and
+  Write (shell file writes such as here-documents wait for your approval).
 - **Quick runs.** A coding run of size "quick" (or "Decide for me" on a short task) has no planning step. It
   uses the same build session settings: the same folder check, command rules, approvals and Git branch.
 - **Open folder.** `POST /runs/{id}/open-folder` opens the run's own folder or its briefs folder in the file

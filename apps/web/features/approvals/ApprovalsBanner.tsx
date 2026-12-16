@@ -15,6 +15,50 @@ export function approvalCommand(approval: ApprovalRead): string {
   return approval.description;
 }
 
+/** Commands up to this size show in full. Longer ones show their outline first. */
+const SHORT_LINES = 6;
+const SHORT_CHARS = 400;
+
+export interface CommandOutline {
+  /** The command with each here-document text replaced by one line. */
+  text: string;
+  /** True when the outline hides lines of the full command. */
+  folded: boolean;
+  /** Lines of the full command. */
+  lines: number;
+}
+
+/**
+ * A short form of a long command: the shell lines stay, the text of each here-document (the lines between
+ * `<<'EOF'` and `EOF`) becomes "[N lines of text]". The full command stays one click away.
+ */
+export function outlineCommand(command: string): CommandOutline {
+  const lines = command.split(/\r?\n/);
+  if (lines.length <= SHORT_LINES && command.length <= SHORT_CHARS) return { text: command, folded: false, lines: lines.length };
+  const out: string[] = [];
+  let end: { word: string; tabs: boolean } | null = null;
+  let body = 0;
+  for (const line of lines) {
+    if (end) {
+      const closes = (end.tabs ? line.replace(/^\t+/, "") : line).trim() === end.word;
+      if (!closes) {
+        body += 1;
+        continue;
+      }
+      out.push(`    [${body} line${body === 1 ? "" : "s"} of text]`, line);
+      end = null;
+      body = 0;
+      continue;
+    }
+    out.push(line.length > 200 ? `${line.slice(0, 200)}…` : line);
+    const start = /<<(-?)\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\2/.exec(line);
+    if (start) end = { word: start[3], tabs: start[1] === "-" };
+  }
+  if (end) out.push(`    [${body} line${body === 1 ? "" : "s"} of text, no end marker]`);
+  const kept = out.length > 12 ? [...out.slice(0, 12), `[${out.length - 12} more lines]`] : out;
+  return { text: kept.join("\n"), folded: true, lines: lines.length };
+}
+
 /** "in 42 min", "in 30 s" or "now". */
 export function timeLeft(expiresAt: string | null | undefined, now: number): string | null {
   if (!expiresAt) return null;
@@ -91,7 +135,7 @@ export function ApprovalsBanner() {
     <section
       aria-label="Approvals"
       role="region"
-      className="border-b border-orange/50 bg-orange/10 px-4 py-2"
+      className="max-h-[60vh] overflow-y-auto border-b border-orange/50 bg-orange/10 px-4 py-2"
       data-testid="approvals-banner"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -129,6 +173,9 @@ function ApprovalItem({ approval, now }: { approval: ApprovalRead; now: number }
     },
   });
   const left = timeLeft(approval.expires_at, now);
+  const command = approvalCommand(approval);
+  const outline = outlineCommand(command);
+  const [full, setFull] = useState(false);
   return (
     <li className="rounded-md border border-line-soft bg-panel px-3 py-2 text-[12px]" data-testid="approval-item">
       <div className="flex flex-wrap items-center gap-x-2 text-fg-2">
@@ -139,9 +186,6 @@ function ApprovalItem({ approval, now }: { approval: ApprovalRead; now: number }
         </Link>
         {left ? <span className="ml-auto text-fg-3">Denied {left} if you do not answer</span> : null}
       </div>
-      <pre className="af-mono mt-1 overflow-x-auto rounded bg-panel-2 px-2 py-1 whitespace-pre-wrap text-fg">
-        {approvalCommand(approval)}
-      </pre>
       {approval.reason ? <p className="mt-1 text-fg-2">Why it asks: {approval.reason}</p> : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <input
@@ -159,6 +203,22 @@ function ApprovalItem({ approval, now }: { approval: ApprovalRead; now: number }
           Deny
         </button>
       </div>
+      <pre
+        className="af-mono mt-2 max-h-64 overflow-auto rounded bg-panel-2 px-2 py-1 whitespace-pre-wrap text-fg"
+        aria-label={full || !outline.folded ? "Command" : "Command outline"}
+      >
+        {full ? command : outline.text}
+      </pre>
+      {outline.folded ? (
+        <button
+          type="button"
+          className="mt-1 text-fg-2 underline decoration-line hover:text-fg"
+          aria-expanded={full}
+          onClick={() => setFull(!full)}
+        >
+          {full ? "Show the short form" : `Show the full command (${outline.lines} lines)`}
+        </button>
+      ) : null}
       {decide.error ? (
         <p role="alert" className="mt-1 text-red">
           {errorMessage(decide.error)}

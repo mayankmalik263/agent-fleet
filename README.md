@@ -327,12 +327,16 @@ Then:
 4. Confirm the edit and start the run.
 5. **Planning.** The orchestrator (Opus by default) reads your project without changing it. It plans the work
    and writes a detailed brief for each agent: designer, coders, tester, reviewer, or a custom agent when no
-   fixed role fits. Agents use Sonnet (Haiku for small jobs), never Opus.
-6. **Review.** Panel D shows the plan, the agents, their skills, the files each one owns and each brief. Click
-   **Approve and start building**, or **Ask for changes**.
+   fixed role fits. Agents use Sonnet (Haiku for small jobs), never Opus. It also writes down its
+   assumptions, and up to 3 questions when the task is unclear.
+6. **Review.** Panel D shows the plan, the questions and assumptions, the agents, their skills, the files each
+   one owns and each brief. Click **Approve and start building**, or **Ask for changes** (also to answer the
+   questions).
 7. **Build.** The agents work on a new Git branch `agent-fleet/<run id>`. Install, build and test commands run
    without asking. Git changes, deletes and uploads wait for you: an orange banner shows the exact command
    with **Allow** and **Deny**. git push is never allowed. Waiting time does not count toward the 3-hour limit.
+   At the end, a **code-reviewer** agent checks the diff (bugs, security, missing tests, code nobody asked
+   for) and runs the tests; "Must fix" findings go back to the coder once.
 8. Review the branch with `git diff` and merge it yourself. The **Where your files are** box in Panel D shows
    the project folder, the branch and the briefs folder, with **Open folder** buttons. **Who used the
    tokens** shows the tokens of each agent.

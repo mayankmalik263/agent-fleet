@@ -135,6 +135,22 @@ When the user asks you to run or record an orchestration:
     in `runner/prompt.py`). The tester uses Haiku. Panel D: "Where your files are" (`RunLocation.tsx`,
     `GET /runs/{id}/location`, `POST /runs/{id}/open-folder`) and "Who used the tokens" (`AgentTokens.tsx`).
     The runner checks Claude Code a second time before it fails a run as "not ready".
+  - **Quality rules** (user request 2026-12-16; sources and MIT notices in `docs/THIRD_PARTY.md`: ponytail,
+    LearnPrompt karpathy skills; multica-ai has no license, ideas only): `runner/coding_rules.py`
+    (`CODING_RULES`, `TEST_RULES`, `REVIEW_RULES`, `QUICK_CHECK`). Agent files opt in with
+    `rules: coding|testing|review` (added in `agent_defs.load_definitions`; interactive Claude Code does not
+    get them). `CUSTOM_BASE_PROMPT` and the quick prompt include `CODING_RULES`. New codingOnly role
+    `code-reviewer` (Sonnet; Read, Grep, Glob, Bash): the build prompt ALWAYS runs it last; Must fix goes back
+    to the coder once. `propose_plan` takes `assumptions` and up to 3 `questions` (stored in `plan_json`,
+    shown in PlanReview). User choices: reviewer for planned runs only, "ask in the plan review", ponytail
+    level "full".
+  - Quality test project: `D:\Projects\af-quality-seed` (shop cart, bug + discount feature), copies
+    `af-q-old` / `af-q-quick` / `af-q-plan`, hidden tests `D:\Projects\af-quality-hidden\test_hidden.py`
+    (13 tests). Results in `docs/plans/2026-12-16-token-diet.md` section 8: all three runs 13/13; old
+    prompts 605k tokens / $0.86, new planned 226k / $0.42, new quick 75k / $0.08.
+  - Approvals banner: long commands show an outline (here-document text folded to "[N lines of text]",
+    `outlineCommand`), Allow/Deny sit above the command, "Show the full command" opens all of it, and the
+    banner is at most 60% of the screen high.
 - **Checks:** backend ruff + format clean, mypy, 199 pytest tests (198 pass, 1 opt-in real test skipped); web lint,
   typecheck, 83 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
   production build. Real Claude Code runs:
@@ -145,6 +161,18 @@ When the user asks you to run or record an orchestration:
   agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2026-12-16 — Approvals banner folds long commands (the user could not find Allow/Deny under a 100-line
+  here-document). `apps/web/features/approvals/ApprovalsBanner.tsx`, 2 tests. Old-prompt baseline
+  `795f6c1d` finished after the user allowed its 2 commands: 13/13 hidden tests, 605k tokens, $0.86. Results
+  table in the token plan, section 8. Removed the temporary worktree `af-baseline`.
+
+- 2026-12-16 — Coding quality rules (ponytail + Karpathy guidelines), `code-reviewer` step, plan assumptions
+  and questions, Edit/Write-only file changes, clearer Claude Code check error. Commit `fc62168` on
+  `feat/token-diet`. Quality test on a shop task with 13 hidden tests: quick `4b635aad` 13/13, 75k tokens,
+  $0.08; planned `64bf9d24` 13/13, 226k tokens, $0.42 (Opus 175k), reviewer verdict Ship. Old-prompt baseline
+  `795f6c1d` waited on a here-document approval (finished later, see the entry above). Found the cause of the false "Claude Code is not ready"
+  failures: orphaned runner processes from stopped `pnpm dev:runner` tasks (stopped them).
 
 - 2026-12-16 — Built the token plan on branch `feat/token-diet` (the user approved it; the 3 questions had no
   answer, so "Decide for me" is the default and the tester uses Haiku). Backend: tool profiles, lean Scrapling,
@@ -255,6 +283,8 @@ When the user asks you to run or record an orchestration:
 - Token diet: branch `feat/token-diet` (from `feat/local-coding-mode`) is committed, not merged or pushed.
   Next saving: a planned run's Opus orchestrator still uses about 110k tokens, because the build resumes the
   whole planning session. Option: start the build as a new, short session with only the plan and the briefs.
+- Opus still costs most in planned runs (175k tokens on the shop task). Idea: start the build as a new short
+  session instead of resuming the planning session.
 - Test projects `D:\Projects\af-coding-test3` (quick run) and `af-coding-test4` (planned run) hold
   uncommitted agent work on their run branches.
 - Local coding mode: real run `3d1bceb5` completed end to end. Not yet seen in a real run: a command that the

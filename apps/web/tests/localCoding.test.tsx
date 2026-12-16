@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { ApprovalsBanner, approvalCommand, timeLeft } from "@/features/approvals/ApprovalsBanner";
+import { ApprovalsBanner, approvalCommand, outlineCommand, timeLeft } from "@/features/approvals/ApprovalsBanner";
 import { Markdown } from "@/components/ui/Markdown";
 import { phaseLabel, PlanReview, stepText } from "@/features/report/PlanReview";
 import { NewRunModal } from "@/features/runs/NewRunModal";
@@ -173,6 +173,34 @@ describe("Approvals banner", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("approvals/pending"))).toBe(false);
     expect(screen.queryByTestId("approvals-banner")).not.toBeInTheDocument();
+  });
+
+  it("folds the text of here-documents in long commands", () => {
+    const body = Array.from({ length: 40 }, (_, i) => `def test_${i}(): pass`).join("\n");
+    const command = `cat >> tests/test_cart.py <<'EOF'\n${body}\nEOF\ncd D:/app && python -m pytest -q`;
+    const outline = outlineCommand(command);
+    expect(outline.folded).toBe(true);
+    expect(outline.lines).toBe(43);
+    expect(outline.text).toBe("cat >> tests/test_cart.py <<'EOF'\n    [40 lines of text]\nEOF\ncd D:/app && python -m pytest -q");
+    expect(outlineCommand("git add -A")).toEqual({ text: "git add -A", folded: false, lines: 1 });
+  });
+
+  it("shows a long command as an outline, with the buttons first and the full command on request", async () => {
+    const user = userEvent.setup();
+    const body = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    const command = `cat > tests/test_x.py <<'EOF'\n${body}\nEOF`;
+    mockFetch({
+      "GET /api/v1/config": CONFIG,
+      "GET /api/v1/approvals/pending": [approval({ tool_input_json: { command } })],
+    });
+    renderWithClient(<ApprovalsBanner />);
+    const outline = await screen.findByLabelText("Command outline");
+    expect(outline).toHaveTextContent("[30 lines of text]");
+    expect(outline).not.toHaveTextContent("line 29");
+    const allow = screen.getByRole("button", { name: "Allow" });
+    expect(allow.compareDocumentPosition(outline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show the full command (32 lines)" }));
+    expect(screen.getByLabelText("Command")).toHaveTextContent("line 29");
   });
 
   it("formats commands and time left", () => {

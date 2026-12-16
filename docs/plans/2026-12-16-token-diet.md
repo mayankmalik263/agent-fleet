@@ -149,3 +149,27 @@ Chosen defaults: "Decide for me" is the default size, and Haiku is the default t
   1,500-1,800 characters (were 4-6k). The orchestrator still uses about 110k, because the build resumes the
   whole planning session. That is the next place to save (open item).
 - The first call of the quick run had 12.6k tokens of context (was 30k).
+
+## 8. Quality check (user request: cheaper must not mean worse code)
+
+Added after the token diet: shared coding rules (`runner/coding_rules.py`, adapted from ponytail and the
+Karpathy guidelines, see `docs/THIRD_PARTY.md`), an automatic `code-reviewer` in planned runs, plan
+assumptions and questions, and "change files only with Edit and Write".
+
+Test: one task in a small shop project (fix `Cart.remove`, add discount codes with rounding and a floor at
+0.00). Each run got a fresh copy. 13 hidden tests (`D:\Projects\af-quality-hidden\test_hidden.py`) graded
+the result; the agents never saw them. The "old prompts" run used the code before the token diet.
+
+| Run | Hidden tests | Own tests | Lint | Tokens | Cost | Time |
+|---|---|---|---|---|---|---|
+| `795f6c1d` old prompts: Opus + coder + tester + reviewer | 13/13 | 24 pass | clean | 605k | $0.86 | 13 min (2 approvals) |
+| `64bf9d24` new, planned: Opus + coder + code-reviewer | 13/13 | 13 pass | clean | 226k | $0.42 | 50 s |
+| `4b635aad` new, quick: one Sonnet session | 13/13 | 13 pass | clean | 75k | $0.08 | 27 s |
+
+- Correctness is the same: every run passes every hidden test, including rounding at .5 and the 0.00 floor.
+- All three wrote almost the same `cart.py` change (about 23 lines); nothing extra was added.
+- The old prompts wrote more tests (24 against 13). They do not catch more bugs here, but they cover more.
+- Cost: the new planned run is 2.7x cheaper, the quick run 8x fewer tokens and 11x cheaper.
+- Seen in the old run: the tester wrote files with here-documents, which waited for the user's approval.
+  The new rules prevent that. Seen in the new planned run: the coder used an absolute import where the
+  project uses relative imports; the reviewer did not flag it (style, not a bug).
