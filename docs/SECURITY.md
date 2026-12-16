@@ -92,6 +92,9 @@ Local mode stores no API key. The `provider_connections` table is reserved and n
 A link or a `..` cannot escape a root (test `tests/test_services.py::test_workspace_path_cannot_escape_allowed_roots`).
 A run without a workspace uses an empty folder `data/workspaces/<run_id>/`.
 
+With `AGENT_FLEET_LOCAL_CODING=true` and no `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS`, any folder is allowed
+except blocked places (see 3.13). `check_folder()` gives the reason for each refusal; the dashboard shows it.
+
 ### 3.5 Permission policies
 
 Every runner session gets an explicit policy (`runner/policy.py`). Details:
@@ -209,6 +212,36 @@ until the provider terms are reviewed.
   (not for commercial distribution)".
 - The API and the MCP server do not check this flag. Only the runner, which starts Claude Code, checks it.
 
+### 3.13 Local coding mode
+
+Off unless `AGENT_FLEET_LOCAL_CODING=true`. Plan: [plans/2026-12-16-local-coding-mode.md](plans/2026-12-16-local-coding-mode.md).
+
+- **Folders.** `services/workspace_paths.check_folder()` blocks drive roots, your home folder itself, system
+  folders (Windows, Program Files, ProgramData, /etc, /usr and similar), `~/.claude` and the Agent Fleet data
+  folder (except `data/workspaces`). It also checks read access and writes a probe file.
+- **Two phases.** The planning session is read-only (`--permission-prompts none`). The build session resumes it
+  with `acceptEdits`, `--permission-prompts host` and `--permission-prompt-tool
+  mcp__agent-fleet__approve_tool_use`. `Bash` is not in `--allowedTools`, so every command reaches the
+  approval tool, also the commands of subagents.
+- **One rule set.** `runner/commands.py` decides allow, ask or deny for each command. Allowed: read-only git,
+  read commands, writes inside the project, install/build/test/run tools (npm, pnpm, yarn, pip, uv, pytest,
+  node, python). Asked: git commands that change the repository, deletes, curl that sends data, saves outside
+  the project or calls a local address, wget, nested shells, `$(...)`, here-documents, unknown programs, and
+  package scripts changed after the build started. Denied: git push, git reset --hard, git clean, sudo,
+  chmod, chown, format, shutdown. `CODING_DENY` in `runner/policy.py` also denies the hardest cases with
+  Claude Code's own rules. Allowed curl gets `--max-filesize` (50 MB).
+- **Approvals.** A request waits in the dashboard (banner, browser notification, flashing tab title). Waiting
+  time does not count toward the run timeout. After `AGENT_FLEET_APPROVAL_TIMEOUT_SECONDS` (1 hour) the
+  request is denied. When a run ends, its open requests close. An agent cannot call the approval tool itself.
+- **Git.** The build works on the branch `agent-fleet/<run id>`. Commits need your approval. Nothing is pushed.
+- **Agents.** Planned agents use Sonnet or Haiku only. Custom agents get at most Read, Grep, Glob, Edit, Write,
+  Bash, WebSearch and WebFetch. Two writing agents cannot own the same files. A saved agent can never be Opus.
+- **Skills.** Only skills in `AGENT_FLEET_ALLOWED_SKILLS` are copied (not linked) into the run folder, up to
+  `AGENT_FLEET_SKILL_MAX_MB` each.
+
+Limit: tests and builds run the project's own code with your user rights. A malicious project can do harm
+through `npm test` or `pytest`. Use coding mode only for projects that you trust.
+
 ## 4. What local mode does not provide
 
 - User authentication of any kind.
@@ -248,7 +281,8 @@ A multi-user or hosted deployment needs at least these items. None of them is im
 
 1. Keep `AGENT_FLEET_API_HOST=127.0.0.1`.
 2. Keep `read_only` unless a run must change files.
-3. Add only trusted folders to `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS`.
+3. Add only trusted folders to `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS`. Use coding mode only on projects you trust,
+   and read each approval request before you click Allow.
 4. Turn off web access for runs on private code. A web request can carry workspace content (for example
    after a prompt injection in a file). Research runs without a workspace need web access.
 5. Do not put secrets in task descriptions.

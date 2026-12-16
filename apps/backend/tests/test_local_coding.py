@@ -125,12 +125,31 @@ CASES = [
     ("bash -c 'rm -rf /'", "ask"),
     ("unknown-tool --flag", "ask"),
     ("find . -name '*.py' -delete", "ask"),
+    # Shell loops: the commands inside decide (seen in a real run: a tester waits for the coder's file).
+    (
+        "cd src; for i in 1 2 3; do [ -f a.py ] && break; sleep 10; done; python -m pytest -q 2>&1 | tail -20",
+        "allow",
+    ),
+    ("for f in *.txt; do rm $f; done", "ask"),
+    ("while true; do npm test; done", "allow"),
+    ("if [ -f a ]; then git push; fi", "deny"),
+    ("{ rm -rf src; }", "ask"),
+    ("case $x in a) rm -rf /;; esac", "ask"),
+    # Build, test and run tools run code: outside the project folder they ask.
+    ("cd ..; python x.py", "ask"),
+    ("cd D:/Other; npm install", "ask"),
+    ("cd sub && npm test", "allow"),
 ]
 
 
 @pytest.mark.parametrize(("command", "expected"), CASES)
 def test_command_rules(tmp_path, command, expected):
     assert decide_command(command, tmp_path).action == expected
+
+
+def test_here_document_reason(tmp_path):
+    decision = decide_command("cat >> README.md <<'EOF'\n```python\nx\n```\nEOF", tmp_path)
+    assert decision.action == "ask" and "here-document" in decision.reason
 
 
 def test_curl_gets_a_size_limit(tmp_path):

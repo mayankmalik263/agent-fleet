@@ -66,7 +66,7 @@ Claude Code does not start a project MCP server until you approve it. Do these s
 
 3. Approve the `agent-fleet` server when Claude Code asks.
 4. Type `/mcp` in the session.
-5. Make sure that the list shows `agent-fleet` as connected with 13 tools.
+5. Make sure that the list shows `agent-fleet` as connected with 17 tools.
 
 Before approval, this command shows "Pending approval":
 
@@ -76,8 +76,10 @@ claude mcp get agent-fleet
 
 ### 3.2 Tool permissions
 
-`.claude/settings.json` allows all 13 tools (`mcp__agent-fleet__<tool>`), so Claude Code does not ask for
-each call.
+`.claude/settings.json` allows the 13 orchestration tools (`mcp__agent-fleet__<tool>`), so Claude Code does not
+ask for each call. The 4 tools of local coding mode (`define_agent`, `remove_agent`, `propose_plan`,
+`approve_tool_use`) are for the runner's coding runs. They are not allowed there, so Claude Code asks first.
+`define_agent` and `propose_plan` refuse runs that are not coding runs in the planning phase.
 
 ### 3.3 Use Agent Fleet from other projects
 

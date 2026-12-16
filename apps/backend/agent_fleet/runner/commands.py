@@ -591,6 +591,13 @@ def _git(args: list[str], curdir: Path, root: Path) -> Decision:
 
 
 # ---------------------------------------------------------------------- one simple command
+# Shell structure words. The command after one of them is decided like any other command; "case" is not
+# here (its patterns end with ")"), so it asks as an unknown command.
+SHELL_KEYWORDS = {"do", "done", "then", "else", "elif", "fi", "if", "while", "until", "!", "{", "}"}
+LOOP_HEADS = {"for", "select"}
+FLOW_WORDS = {"break", "continue", ":", "exit", "return"}
+
+
 def _segment(
     tokens: list[str], curdir: Path, root: Path, snapshot: dict[str, dict[str, str]] | None
 ) -> tuple[Decision, Path]:
@@ -602,6 +609,15 @@ def _segment(
             return Decision("ask", "writes a file outside the project folder"), curdir
     if not program:
         return Decision("allow", "sets a variable"), curdir
+    if program in FLOW_WORDS:
+        return Decision("allow", f"shell word {program}"), curdir
+    if program in LOOP_HEADS:
+        # "for x in a b c": the loop only names its values (command substitution asks before this point).
+        return Decision("allow", "starts a loop"), curdir
+    if program in SHELL_KEYWORDS:
+        # "do cmd", "then cmd", "while cmd", "if cmd", "! cmd": decide the command after the keyword.
+        rest = tokens[len(tokens) - len(raw_args) :]
+        return _segment(rest, curdir, root, snapshot) if rest else (Decision("allow", f"shell word {program}"), curdir)
     if program in WRAPPERS:
         rest = [a for a in args if not re.match(r"^(-\S+|\d+[smhd]?)$", a)]
         return _segment(rest, curdir, root, snapshot) if rest else (Decision("allow", program), curdir)
@@ -642,6 +658,11 @@ def _segment(
             if not is_inside(path, curdir, root):
                 return Decision("ask", f"{program} writes outside the project folder"), curdir
         return Decision("allow", f"{program} inside the project folder"), curdir
+    if program in PACKAGE_MANAGERS or program in DEV_PROGRAMS:
+        resolved_root = root.resolve()
+        if not (curdir == resolved_root or curdir.is_relative_to(resolved_root)):
+            # Build, test and run tools run code: only the project's own code runs without asking.
+            return Decision("ask", f"{program} runs in a folder outside the project"), curdir
     if program in PACKAGE_MANAGERS:
         return _package_manager(program, args, curdir, root, snapshot), curdir
     if program in DEV_PROGRAMS:
@@ -659,10 +680,10 @@ def decide_command(
     text = command.strip()
     if not text:
         return Decision("allow", "empty command", command)
+    if "<<" in text:
+        return Decision("ask", "the command contains a here-document (text that Agent Fleet cannot check)")
     if "$(" in text or "`" in text or "<(" in text or ">(" in text:
         return Decision("ask", "the command runs other commands inside it, which Agent Fleet cannot check")
-    if "<<" in text:
-        return Decision("ask", "the command contains a here-document")
     segments = split_segments(text)
     if segments is None:
         return Decision("ask", "the command could not be read safely")

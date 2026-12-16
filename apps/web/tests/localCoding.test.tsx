@@ -2,7 +2,8 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ApprovalsBanner, approvalCommand, timeLeft } from "@/features/approvals/ApprovalsBanner";
-import { phaseLabel, PlanReview } from "@/features/report/PlanReview";
+import { Markdown } from "@/components/ui/Markdown";
+import { phaseLabel, PlanReview, stepText } from "@/features/report/PlanReview";
 import { NewRunModal } from "@/features/runs/NewRunModal";
 import type { AppConfig, ApprovalRead, FolderCheck, PlanRead } from "@/lib/types";
 import { makeRun, makeSystemStatus } from "./fixtures";
@@ -222,6 +223,19 @@ describe("Plan review", () => {
     await user.type(screen.getByLabelText("What must the orchestrator change in the plan?"), "Use two coders");
     await user.click(send);
     await waitFor(() => expect(bodyOf(fetchMock, "/plan/revise")).toEqual({ message: "Use two coders" }));
+  });
+
+  it("does not number the steps twice", () => {
+    expect(stepText("1. In parallel: code")).toBe("In parallel: code");
+    expect(stepText("Step 2) Test")).toBe("Test");
+    expect(stepText("3 - Review")).toBe("Review");
+    expect(stepText("Use Python 3.12")).toBe("Use Python 3.12");
+  });
+
+  it("keeps underscores inside words in Markdown", () => {
+    renderWithClient(<Markdown text={"Add text_tools/slugify.py and my_var_name, but _this_ is italic."} />);
+    expect(screen.getByText(/Add text_tools\/slugify\.py and my_var_name, but/)).toBeInTheDocument();
+    expect(screen.getByText("this").tagName).toBe("EM");
   });
 
   it("says what happens in each phase", () => {

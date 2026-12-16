@@ -7,6 +7,11 @@ import { queryKeys, usePlan } from "@/hooks/queries";
 import { api, errorMessage } from "@/lib/api";
 import type { AgentSpecRead, PlanRead, RunRead } from "@/lib/types";
 
+/** A step without the number that the orchestrator may have written in front of it (the list numbers it). */
+export function stepText(step: string): string {
+  return step.replace(/^\s*(?:step\s*)?\d+\s*[.):-]\s*/i, "");
+}
+
 /** Plain words for the phase of a coding run. */
 export function phaseLabel(run: Pick<RunRead, "phase" | "status">): string | null {
   switch (run.phase) {
@@ -72,7 +77,7 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
       {plan.steps.length ? (
         <ol className="list-decimal pl-5 text-[12px] text-fg-2">
           {plan.steps.map((step, i) => (
-            <li key={i}>{step}</li>
+            <li key={i}>{stepText(step)}</li>
           ))}
         </ol>
       ) : null}

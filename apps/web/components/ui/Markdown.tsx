@@ -125,7 +125,9 @@ export function parseMarkdown(source: string): Block[] {
   return blocks;
 }
 
-const INLINE_RE = /(`[^`]+`)|(\*\*[^*]+\*\*|__[^_]+__)|(\[[^\]]+\]\([^)\s]+\))|(https?:\/\/[^\s)<>\]]+)|(\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g;
+// Underscore emphasis never starts or ends inside a word (CommonMark), so names such as text_tools stay as they are.
+const INLINE_RE =
+  /(`[^`]+`)|(\*\*[^*]+\*\*|(?<![A-Za-z0-9])__[^_]+__(?![A-Za-z0-9]))|(\[[^\]]+\]\([^)\s]+\))|(https?:\/\/[^\s)<>\]]+)|(\*[^*\s][^*]*\*|(?<![A-Za-z0-9])_[^_\s][^_]*_(?![A-Za-z0-9]))/g;
 
 function link(href: string, label: ReactNode, key: number): ReactNode {
   if (!SAFE_URL.test(href)) return <Fragment key={key}>{label}</Fragment>;

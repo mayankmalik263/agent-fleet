@@ -240,7 +240,7 @@ The interfaces are in `providers/base.py`.
 
 ## 5. MCP tools
 
-The MCP server (`mcp/server.py`) has 13 tools. Each tool opens one write transaction. Each tool maps domain
+The MCP server (`mcp/server.py`) has 17 tools (13 for orchestration, 4 for local coding mode: `define_agent`, `remove_agent`, `propose_plan`, `approve_tool_use`). Each tool opens one write transaction. Each tool maps domain
 errors to an MCP `ToolError` with the text `"<code>: <message>"`, for example
 `"validation_failed: run_id is not a valid UUID"`. The MCP client receives a tool result with
 `is_error = true`.

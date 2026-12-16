@@ -83,7 +83,7 @@ subscription you need **no Anthropic API key**.
 | 🕸️ | **Agent network** | React Flow graph with a hierarchy layout, delegation edges, message edges and an inspector for each agent. |
 | ⏱️ | **Collaboration timeline** | One lane per agent. Arrows link senders to receivers and delegators to assignees. |
 | 📋 | **Task board** | Delegated tasks with status filters, real progress, results and errors. |
-| 🔌 | **MCP server** | 13 tools over stdio. Claude Code registers agents, creates tasks, sends messages and submits results. |
+| 🔌 | **MCP server** | 17 tools over stdio (4 of them for coding runs). Claude Code registers agents, creates tasks, sends messages and submits results. |
 | 🏃 | **Local runner** | Claims queued runs safely, starts `claude -p`, streams `stream-json`, handles timeouts, cancellation and crashes. |
 | 🛡️ | **Safe defaults** | Edits only in the run's own folder unless you confirm another folder, no permission bypass, workspace path checks, local addresses blocked for scraping, secret redaction. |
 | 🔍 | **Honest metrics** | No fabricated counts or progress. Costs are labelled as client-side estimates, never as charges. |
@@ -104,7 +104,7 @@ flowchart LR
 
     subgraph ControlPlane["Control plane (Python)"]
         API["⚙️ REST API + SSE<br/>FastAPI · 127.0.0.1:8420"]
-        MCP["🔌 MCP server<br/>stdio · 13 tools"]
+        MCP["🔌 MCP server<br/>stdio · 17 tools"]
         SVC["🧱 Services<br/>runs · agents · tasks<br/>messages · queue"]
         EVT["📜 EventService<br/>ordered, idempotent"]
     end
@@ -273,7 +273,7 @@ Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop all three. To debug one part, start i
 1. Open a terminal in the repository.
 2. Run `claude`.
 3. Approve the **agent-fleet** server when Claude Code asks (project servers need your approval once).
-4. Type `/mcp`. The list shows **agent-fleet** as connected with **13 tools**.
+4. Type `/mcp`. The list shows **agent-fleet** as connected with **17 tools**.
 
 To use Agent Fleet from **other** projects too, register it for your user (change the path):
 
@@ -305,6 +305,35 @@ A good first task:
 To let a run read one of your projects, add its parent folder to `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS` in `.env`,
 then give the folder as the **workspace path**. Runs without a workspace get an empty folder in `data/workspaces/`.
 
+### Write code in your own project (local coding mode)
+
+Local coding mode is off by default. To turn it on, set these lines in `.env` and restart Agent Fleet:
+
+```env
+AGENT_FLEET_LOCAL_CODING=true
+AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL=opus
+AGENT_FLEET_ALLOWED_SKILLS=frontend-design,impeccable,webapp-testing
+```
+
+Then:
+
+1. Click **New Run** and switch on **Coding mode**.
+2. Describe the change, or pick a coding starting point ("Build a feature", "Fix a bug").
+3. Type the full path of your project folder. A green line says that Agent Fleet can use it; a red line gives
+   the reason why not. For a folder without Git, click **Start Git here**.
+4. Confirm the edit and start the run.
+5. **Planning.** The orchestrator (Opus by default) reads your project without changing it. It plans the work
+   and writes a detailed brief for each agent: designer, coders, tester, reviewer, or a custom agent when no
+   fixed role fits. Agents use Sonnet (Haiku for small jobs), never Opus.
+6. **Review.** Panel D shows the plan, the agents, their skills, the files each one owns and each brief. Click
+   **Approve and start building**, or **Ask for changes**.
+7. **Build.** The agents work on a new Git branch `agent-fleet/<run id>`. Install, build and test commands run
+   without asking. Git changes, deletes and uploads wait for you: an orange banner shows the exact command
+   with **Allow** and **Deny**. git push is never allowed. Waiting time does not count toward the 3-hour limit.
+8. Review the branch with `git diff` and merge it yourself.
+
+Security details: [docs/SECURITY.md, section 3.13](docs/SECURITY.md).
+
 ### Start a run from Claude Code
 
 Open `claude` in this repository and ask, for example:
@@ -328,6 +357,7 @@ pages, social media and bot protection. The runner starts Scrapling's MCP server
 `agent_fleet.scraping`, which refuses URLs on this computer or a private network.
 
 Unattended runs use `--permission-prompts none`, so a run never waits for an approval nobody can give.
+Coding mode is the exception: its build phase sends permission prompts to the dashboard, where you answer them.
 Agent Fleet never uses `--dangerously-skip-permissions` or `bypassPermissions`. Denied tool calls appear in the
 timeline as `tool.failed` events.
 
@@ -460,8 +490,12 @@ All settings are environment variables with the `AGENT_FLEET_` prefix, read from
 | `AGENT_FLEET_DATABASE_URL` | `sqlite:///…/data/agent_fleet.sqlite3` | Database (PostgreSQL-compatible schema) |
 | `AGENT_FLEET_API_PORT` | `8420` | API port |
 | `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS` | *(empty)* | Folders that runs may use (`;`-separated) |
-| `AGENT_FLEET_MAX_CONCURRENT_AGENTS` | `4` | Default subagent limit per run |
-| `AGENT_FLEET_RUN_TIMEOUT_SECONDS` | `1800` | Hard limit per run |
+| `AGENT_FLEET_MAX_CONCURRENT_AGENTS` | `6` | Default subagent limit per run |
+| `AGENT_FLEET_RUN_TIMEOUT_SECONDS` | `10800` | Hard limit per run (3 hours; time spent waiting for your approvals is not counted) |
+| `AGENT_FLEET_LOCAL_CODING` | `false` | Local coding mode: any non-system folder, plan review, command approvals in the dashboard |
+| `AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL` | `sonnet` | Orchestrator model when a run does not choose one (`opus`, `sonnet` or `haiku`) |
+| `AGENT_FLEET_APPROVAL_TIMEOUT_SECONDS` | `3600` | An unanswered approval is denied after this time |
+| `AGENT_FLEET_ALLOWED_SKILLS` | *(empty)* | Skills from `~/.claude/skills` that the orchestrator may give to coding agents |
 | `AGENT_FLEET_RUNNER_MAX_CONCURRENT_RUNS` | `1` | Runs one runner executes at the same time |
 | `AGENT_FLEET_EDIT_BASH_ALLOWLIST` | `git status,git diff *,git log *` | Shell commands allowed in *Workspace edit* runs |
 | `AGENT_FLEET_ALLOW_WEB_TOOLS` | `true` | Default web access (WebSearch, WebFetch, Scrapling tools) for API runs without `web_access`. The New Run form sets it per run |
@@ -487,7 +521,7 @@ agent-fleet/
 │   │   │   ├── repositories/    workspace-scoped lookups
 │   │   │   ├── schemas/         Pydantic API schemas
 │   │   │   ├── services/        runs, agents, tasks, messages, events, queue, hooks
-│   │   │   ├── mcp/             stdio MCP server (13 tools)
+│   │   │   ├── mcp/             stdio MCP server (17 tools)
 │   │   │   ├── runner/          worker, stream parser, event mapper, prompt, policy
 │   │   │   ├── providers/       provider interfaces, Claude Code detection + runtime
 │   │   │   └── integrations/    Claude Code hook relay, Graphify connector
@@ -550,15 +584,16 @@ $env:AGENT_FLEET_REAL_CLAUDE_SMOKE="1"; uv run --directory apps/backend pytest -
 ## 📍 Roadmap
 
 - [x] Local control plane, event log, REST API and SSE
-- [x] MCP server for Claude Code (13 tools)
+- [x] MCP server for Claude Code (17 tools)
 - [x] Local runner for the official Claude Code CLI
 - [x] Observability dashboard (network, timeline, tasks, inspector, history)
 - [x] Hooks for Claude Code–started runs, optional Graphify integration
 - [ ] Bring-your-own-key Anthropic API provider (interfaces are ready; see the provider abstraction)
 - [ ] Protected remote MCP (Streamable HTTP with authentication)
-- [ ] Interactive approvals during a run (`awaiting_approval`)
+- [x] Interactive approvals during a run (local coding mode)
+- [x] Local coding mode: Opus plans and writes agent briefs, Sonnet agents build, plan review in the dashboard
 - [ ] PostgreSQL deployment profile and a scalable job queue
-- [ ] Browser end-to-end tests (Playwright)
+- [x] Browser end-to-end tests (Playwright)
 - [ ] Multi-user authentication and workspace authorization
 
 ---
