@@ -239,6 +239,12 @@ Off unless `AGENT_FLEET_LOCAL_CODING=true`. Plan: [plans/2026-12-16-local-coding
 - **Skills.** Only skills in `AGENT_FLEET_ALLOWED_SKILLS` are copied (not linked) into the run folder, up to
   `AGENT_FLEET_SKILL_MAX_MB` each.
 
+- **Quick runs.** A coding run of size "quick" (or "Decide for me" on a short task) has no planning step. It
+  uses the same build session settings: the same folder check, command rules, approvals and Git branch.
+- **Open folder.** `POST /runs/{id}/open-folder` opens the run's own folder or its briefs folder in the file
+  manager of this computer. The API takes only a target name (`folder` or `briefs`), never a path, and the
+  server finds the path from the run.
+
 Limit: tests and builds run the project's own code with your user rights. A malicious project can do harm
 through `npm test` or `pytest`. Use coding mode only for projects that you trust.
 

@@ -319,6 +319,9 @@ Then:
 
 1. Click **New Run** and switch on **Coding mode**.
 2. Describe the change, or pick a coding starting point ("Build a feature", "Fix a bug").
+   Pick the size of the job: **Quick** (one Sonnet agent does it now, no plan; uses the least of your limit),
+   **Plan first** (the steps below), or **Decide for me** (quick for a short, clear change).
+   A quick word_count run used about 49k tokens; the same task with a plan used about 241k.
 3. Type the full path of your project folder. A green line says that Agent Fleet can use it; a red line gives
    the reason why not. For a folder without Git, click **Start Git here**.
 4. Confirm the edit and start the run.
@@ -330,7 +333,9 @@ Then:
 7. **Build.** The agents work on a new Git branch `agent-fleet/<run id>`. Install, build and test commands run
    without asking. Git changes, deletes and uploads wait for you: an orange banner shows the exact command
    with **Allow** and **Deny**. git push is never allowed. Waiting time does not count toward the 3-hour limit.
-8. Review the branch with `git diff` and merge it yourself.
+8. Review the branch with `git diff` and merge it yourself. The **Where your files are** box in Panel D shows
+   the project folder, the branch and the briefs folder, with **Open folder** buttons. **Who used the
+   tokens** shows the tokens of each agent.
 
 Security details: [docs/SECURITY.md, section 3.13](docs/SECURITY.md).
 

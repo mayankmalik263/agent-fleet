@@ -17,7 +17,8 @@ When the user asks you to run or record an orchestration:
    - Put these lines at the top of its prompt: `AGENT_FLEET_RUN_ID: ...`, `AGENT_FLEET_AGENT_ID: ...`, `AGENT_FLEET_TASK_ID: ...`.
    - Start independent subagents in the same message. Keep at most 4 active at the same time.
 5. Record coordination with `send_agent_message`. Report progress percentages only when you can measure them.
-6. Make sure every task has a result (`submit_task_result`). Ask the reviewer to check important results.
+6. Make sure every task has a result: subagents return their report as their final answer (they do not call
+   MCP tools), and you store it with `submit_task_result`. Ask the reviewer to check important results.
 7. Finish with `complete_run(run_id, final_summary)`, or `fail_run(run_id, error_message)`.
 8. Never put secrets or hidden reasoning in tool arguments.
 
@@ -122,8 +123,20 @@ When the user asks you to run or record an orchestration:
     `data/agents/` and load only for coding runs. Dashboard: `features/runs/FolderField.tsx`,
     `features/approvals/ApprovalsBanner.tsx` (in `app/layout.tsx`), `features/report/PlanReview.tsx`.
     Tests read safe defaults from `tests/conftest.py`, not the user's `.env`.
-- **Checks:** backend ruff + format clean, mypy, 188 pytest tests (187 pass, 1 opt-in real test skipped); web lint,
-  typecheck, 82 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
+- **Plans:** `docs/plans/2026-12-16-local-coding-mode.md` (built) and `docs/plans/2026-12-16-token-diet.md`
+  (built on branch `feat/token-diet`, results in its section 7).
+  - **Token diet:** MCP tool profiles per phase (`run` / `planning` / `build`, env `AGENT_FLEET_MCP_PROFILE`,
+    `mcp/server.py` `apply_profile`); lean Scrapling (env `AGENT_FLEET_SCRAPLING_TOOLS`, 2-3 tools, main
+    arguments only); agents get a `tools:` allowlist in `.claude/agents/*.md` and no longer report with MCP:
+    the runner turns each `Agent` tool call into a task and the subagent's answer into its result
+    (`runner/event_mapper.py`, also when `complete_run` comes first). Coding size `auto` / `quick` / `plan`
+    (`services/runs.py` `choose_coding_size`; quick = phase `build` at once, one Sonnet session,
+    `build_quick_prompt`, `run.quick_run`). Briefs are exact and short (400-12,000 chars, aim 1-3k; template
+    in `runner/prompt.py`). The tester uses Haiku. Panel D: "Where your files are" (`RunLocation.tsx`,
+    `GET /runs/{id}/location`, `POST /runs/{id}/open-folder`) and "Who used the tokens" (`AgentTokens.tsx`).
+    The runner checks Claude Code a second time before it fails a run as "not ready".
+- **Checks:** backend ruff + format clean, mypy, 199 pytest tests (198 pass, 1 opt-in real test skipped); web lint,
+  typecheck, 83 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
   production build. Real Claude Code runs:
   three on 2026-11-24/25, the web-research retry `ef58a8db` on 2026-11-25, and on 2026-12-01 a one-prompt Haiku
   check that called `mcp__scrapling__make_request` (example.com worked, 127.0.0.1 was blocked), and the real
@@ -132,6 +145,20 @@ When the user asks you to run or record an orchestration:
   agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2026-12-16 — Built the token plan on branch `feat/token-diet` (the user approved it; the 3 questions had no
+  answer, so "Decide for me" is the default and the tester uses Haiku). Backend: tool profiles, lean Scrapling,
+  runner bookkeeping, quick runs, exact briefs, shorter prompts, location and open-folder API, `quick_run`
+  field, second Claude Code check. Dashboard: size choice in New Run, files box, tokens per agent. Tests:
+  `tests/test_token_diet.py` (11), updated fake CLI and runner tests, web tests. Real runs on the word_count
+  task: quick `ba8b1c5b` 49k tokens / $0.06 (was `3d1bceb5` 444k / $0.55); planned `5a8d4e06` 241k / $0.30.
+  The first try `4631d391` failed: one Claude Code check returned empty output (now checked twice).
+
+- 2026-12-16 — Wrote the plan to cut token use and to show where run files are:
+  `docs/plans/2026-12-16-token-diet.md`. Measured run `3d1bceb5`: about 460k tokens, Opus 80% of the cost;
+  MCP tool schemas are about 8.5k tokens (agent-fleet) + 12k (scrapling) in every agent. No code change yet.
+  Added the user's idea (Step 4): exact briefs with files, signatures, snippets, commands and a turn budget, but
+  no full code from Opus. In `3d1bceb5` half of the agents' tool calls were bookkeeping.
 
 - 2026-12-16 — Built local coding mode on branch `feat/local-coding-mode` (5 commits, not pushed): backend
   (folder check, command rules, approvals, plan service, skills plugin, two-phase worker, API, migration 0005),
@@ -225,6 +252,11 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
+- Token diet: branch `feat/token-diet` (from `feat/local-coding-mode`) is committed, not merged or pushed.
+  Next saving: a planned run's Opus orchestrator still uses about 110k tokens, because the build resumes the
+  whole planning session. Option: start the build as a new, short session with only the plan and the briefs.
+- Test projects `D:\Projects\af-coding-test3` (quick run) and `af-coding-test4` (planned run) hold
+  uncommitted agent work on their run branches.
 - Local coding mode: real run `3d1bceb5` completed end to end. Not yet seen in a real run: a command that the
   user approves (for example the final commit), "Ask for changes", the designer with skills, parallel coders.
   Auto mode does not let Claude approve agent commands; the user must do that test. The test projects
