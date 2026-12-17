@@ -57,8 +57,8 @@ describe("Fleet dashboard", () => {
     await waitFor(() => expect(screen.getByTestId("agent-node-a-orch")).toBeInTheDocument());
     expect(screen.getByTestId("agent-node-a-res")).toBeInTheDocument();
     // Token usage shows only where the API reports it.
-    expect(within(screen.getByTestId("agent-node-a-orch")).getByText("1.2k in / 300 out")).toBeInTheDocument();
-    expect(within(screen.getByTestId("agent-node-a-res")).getAllByText("Not available").length).toBeGreaterThan(0);
+    expect(within(screen.getByTestId("agent-node-a-orch")).getByLabelText("1.2k in / 300 out tokens")).toBeInTheDocument();
+    expect(within(screen.getByTestId("agent-node-a-res")).queryByLabelText(/tokens$/)).toBeNull();
     // A progress bar only for the agent with a real progress value.
     expect(within(screen.getByTestId("agent-node-a-res")).getByRole("progressbar")).toHaveAttribute("aria-valuenow", "40");
     expect(within(screen.getByTestId("agent-node-a-orch")).queryByRole("progressbar")).toBeNull();
@@ -104,11 +104,14 @@ describe("Fleet dashboard", () => {
     await waitFor(() => expect(screen.getAllByText("Completed").length).toBeGreaterThan(0));
   });
 
-  it("opens the agent inspector when a node is clicked", async () => {
+  it("shows a clicked agent beside the graph and opens its details", async () => {
     mockFetch(routes());
     renderWithClient(<FleetDashboard />);
     const node = await screen.findByTestId("agent-node-a-res");
     fireEvent.click(node);
+    const side = await screen.findByRole("complementary", { name: "Agent research-lead" });
+    expect(within(side).getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(within(side).getByRole("button", { name: "Details" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "research-lead" })).toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByText("orchestrator (orchestrator)")).toBeInTheDocument());

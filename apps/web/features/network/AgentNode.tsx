@@ -1,80 +1,139 @@
 "use client";
-import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { memo } from "react";
-import { AgentAvatar } from "@/components/ui/AgentAvatar";
+import { BaseEdge, getBezierPath, Handle, Position, type EdgeProps, type NodeProps } from "@xyflow/react";
+import { Check, Clock, Loader, Pause, ShieldAlert, X } from "lucide-react";
+import { memo, type CSSProperties } from "react";
+import { Chevron, FormationMark } from "@/components/brand/FormationMark";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { StatusDot } from "@/components/ui/StatusDot";
-import { useNow } from "@/hooks/useNow";
-import { agentStatusTone } from "@/lib/colors";
-import { durationMs, formatDuration, formatTokens, humanize, NOT_AVAILABLE } from "@/lib/format";
-import type { AgentFlowNode } from "@/lib/graph";
-import { AGENT_ACTIVE } from "@/lib/types";
+import type { NodeState } from "@/lib/formation";
+import type { AgentFlowNode, FinalFlowNode, FormationEdge, PlannedFlowNode } from "@/lib/graph";
 
-function Metric({ label, value, muted = false }: { label: string; value: string; muted?: boolean }) {
-  return (
-    <div className="min-w-0">
-      <div className="text-[9px] font-medium tracking-wide text-fg-3 uppercase">{label}</div>
-      <div className={`truncate text-[11px] tabular-nums ${muted ? "text-fg-3" : "text-fg"}`}>{value}</div>
-    </div>
-  );
+function StateIcon({ state }: { state: NodeState }) {
+  switch (state) {
+    case "working":
+      return (
+        <svg viewBox="0 0 24 24" width={14} height={14} aria-hidden fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
+          <path className="af-spinner" d="M21 12a9 9 0 1 1-6.2-8.6" />
+        </svg>
+      );
+    case "waits":
+      return <ShieldAlert aria-hidden size={14} />;
+    case "done":
+      return <Check aria-hidden size={14} strokeWidth={2.4} />;
+    case "failed":
+      return <X aria-hidden size={14} strokeWidth={2.2} />;
+    case "stopped":
+      return <Pause aria-hidden size={14} />;
+    case "waiting":
+      return <Loader aria-hidden size={14} />;
+    default:
+      return <Clock aria-hidden size={14} />;
+  }
 }
 
-/** Custom React Flow node for one agent. */
+const tintStyle = (tint: number): CSSProperties => ({ color: `var(--af-tint-${tint})`, background: `var(--af-tint-${tint}-bg)` });
+
+/** One agent of the formation. A light runs round it while it works. */
 function AgentNodeView({ data }: NodeProps<AgentFlowNode>) {
-  const { agent, accent, stats, selected, dimmed, matched, runEnded } = data;
-  const live = !runEnded && AGENT_ACTIVE.includes(agent.status) && !agent.completed_at;
-  const now = useNow(live);
-  const duration = durationMs(agent.started_at, agent.completed_at, live ? now : undefined);
-  const tokens = formatTokens(agent.input_tokens, agent.output_tokens);
-  const tone = agentStatusTone(agent.status);
+  const { agent, state, stateText, tint, tokens, stats, selected, dimmed, matched, simple, spawnFrom } = data;
+  const isRoot = !agent.parent_agent_id;
+  const name = simple && isRoot ? "Planner" : agent.name;
+  const style = spawnFrom ? ({ "--af-from-x": `${spawnFrom.x}px`, "--af-from-y": `${spawnFrom.y}px` } as CSSProperties) : undefined;
 
   return (
     <div
-      className="relative w-[248px] overflow-hidden rounded-[10px] border bg-panel-2 px-3 py-2.5 text-left shadow-lg transition-opacity"
-      style={{
-        borderColor: selected ? accent : matched ? "var(--af-yellow)" : "var(--af-border-soft)",
-        boxShadow: selected ? `0 0 0 1px ${accent}, 0 8px 24px rgb(0 0 0 / 0.35)` : undefined,
-        opacity: dimmed ? 0.4 : 1,
-      }}
+      className={`af-node ${spawnFrom ? "af-spawn" : ""}`}
+      data-state={state}
+      data-selected={selected || matched}
+      data-dimmed={dimmed}
+      data-simple={simple}
+      style={style}
       data-testid={`agent-node-${agent.id}`}
     >
-      <span aria-hidden className="absolute inset-x-0 top-0 h-[2px]" style={{ background: accent }} />
+      {state === "working" ? <span aria-hidden className="af-beamring" /> : null}
       <Handle type="target" position={Position.Top} isConnectable={false} />
-      <div className="flex items-center gap-2">
-        <AgentAvatar name={agent.name} role={agent.role} size={28} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[12px] font-semibold text-fg" title={agent.name}>
-            {agent.name}
-          </div>
-          <div className="truncate text-[10px] text-fg-2">
-            <span style={{ color: accent }}>{agent.role}</span> · {agent.model_alias}
-          </div>
-        </div>
-        <span className="flex items-center gap-1 text-[10px] text-fg-2" title={`Status: ${agent.status}`}>
-          <StatusDot tone={tone} pulse={live} label={`Status ${agent.status}`} size={7} />
-          {humanize(agent.status)}
+      <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3">
+        <span className="af-node-tile" style={tintStyle(tint)}>
+          {isRoot ? <FormationMark size={18} /> : <Chevron size={16} />}
         </span>
-      </div>
-
-      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5">
-        <Metric label="Tokens" value={tokens ?? NOT_AVAILABLE} muted={!tokens} />
-        <Metric label={live ? "Duration (live)" : "Duration"} value={formatDuration(duration)} muted={duration === null} />
-        <Metric label="Completed tasks" value={`${stats.completed} / ${stats.total}`} />
-        <Metric label="Tool calls" value={String(agent.tool_call_count)} />
-      </div>
-
-      {stats.currentProgress !== null ? (
-        <div className="mt-2">
-          <div className="mb-0.5 flex justify-between text-[9px] text-fg-3">
-            <span className="truncate pr-2">{stats.currentTaskTitle ?? "Current task"}</span>
-            <span className="tabular-nums">{stats.currentProgress}%</span>
+        <div className="min-w-0">
+          <div className="truncate text-[14px] leading-tight font-semibold text-fg" title={agent.name}>
+            {name}
           </div>
-          <ProgressBar value={stats.currentProgress} color={accent} label={`Task progress for ${agent.name}`} />
+          {simple ? null : <div className="truncate font-mono text-[12px] text-fg-3">{agent.model_alias}</div>}
         </div>
+        {!simple && tokens ? (
+          <span className="text-[12px] text-fg-2 tabular-nums" aria-label={`${tokens.long} tokens`} title={`${tokens.long} tokens`}>
+            {tokens.short}
+          </span>
+        ) : null}
+      </div>
+      <div className="af-node-state" aria-live={state === "waits" ? "polite" : undefined}>
+        <StateIcon state={state} />
+        <span title={stateText}>{stateText}</span>
+      </div>
+      {stats.currentProgress !== null && state === "working" && !simple ? (
+        <ProgressBar value={stats.currentProgress} color="var(--af-live)" label={`Task progress for ${agent.name}`} />
       ) : null}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
 }
 
+/** An agent that the plan names but that has not started. */
+function PlannedNodeView({ data }: NodeProps<PlannedFlowNode>) {
+  return (
+    <div className="af-node af-appear" data-state="planned" data-simple={data.simple} data-testid={`planned-node-${data.name}`}>
+      <Handle type="target" position={Position.Top} isConnectable={false} />
+      <span className="truncate text-[14px] font-semibold text-fg-2">{data.name}</span>
+      <span className="line-clamp-2 text-[13px] leading-snug text-fg-3">{data.description || "Planned"}</span>
+    </div>
+  );
+}
+
+/** The final answer grows out of the bottom of the formation. */
+function FinalNodeView({ data }: NodeProps<FinalFlowNode>) {
+  return (
+    <a
+      href="#final-report"
+      className={`af-node ${data.fresh ? "af-appear" : ""} flex-row items-center gap-3 no-underline`}
+      data-state="done"
+      style={{ width: 270 }}
+      data-testid="final-node"
+    >
+      <Handle type="target" position={Position.Top} isConnectable={false} />
+      <span className="af-node-tile" style={{ color: "var(--af-green)", background: "var(--af-done-soft)" }}>
+        <Check aria-hidden size={16} strokeWidth={2.4} />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="text-[14px] font-semibold text-fg">{data.label}</span>
+        {data.detail ? <span className="truncate font-mono text-[12px] text-fg-2">{data.detail}</span> : null}
+      </span>
+    </a>
+  );
+}
+
+/** A line of the formation. It draws itself for a new agent; pulses travel along it while work flows. */
+function FormationEdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, label }: EdgeProps<FormationEdge>) {
+  const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
+  const kind = data?.kind ?? "delegation";
+  return (
+    <>
+      {/* An invisible wide path keeps React Flow's edge hit area. */}
+      <BaseEdge id={id} path={path} style={{ stroke: "transparent" }} />
+      <path className={`af-edge-line ${data?.draw ? "af-edge-draw" : ""}`} data-kind={kind} d={path} pathLength={1} />
+      {data?.active ? (
+        <path className="af-edge-pulse" data-tone={data.tone} data-once={kind === "final" ? "" : undefined} d={path} pathLength={1} />
+      ) : null}
+      {label ? (
+        <text x={labelX} y={labelY - 6} textAnchor="middle" className="fill-[var(--af-text-2)] text-[11px]">
+          {label}
+        </text>
+      ) : null}
+    </>
+  );
+}
+
 export const AgentNode = memo(AgentNodeView);
+export const PlannedNode = memo(PlannedNodeView);
+export const FinalNode = memo(FinalNodeView);
+export const FormationEdgeComponent = memo(FormationEdgeView);

@@ -135,7 +135,7 @@ export function ApprovalsBanner() {
     <section
       aria-label="Approvals"
       role="region"
-      className="max-h-[60vh] overflow-y-auto border-b border-orange/50 bg-orange/10 px-4 py-2"
+      className="max-h-[60vh] shrink-0 overflow-y-auto border-b border-orange/50 bg-orange/10 px-4 py-2"
       data-testid="approvals-banner"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">

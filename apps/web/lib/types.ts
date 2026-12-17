@@ -81,6 +81,8 @@ export interface RunCreate {
   web_access?: boolean;
   /** Stop the run at this percent of the 5-hour Claude limit. null or missing: no limit. */
   usage_limit_pct?: number | null;
+  /** Stop the run when its agents used this many tokens (input incl. cache + output). null: no budget. */
+  token_budget?: number | null;
   /** Local coding mode: Opus plans, you review the plan, Sonnet agents build in your folder. */
   coding_mode?: boolean;
   /** Coding runs: quick = one Sonnet agent, no planning step; plan = Opus plans agents first; auto = Agent Fleet picks. */
@@ -144,6 +146,10 @@ export interface RunRead {
   continued_from_run_id?: string | null;
   /** Stop at this percent of the 5-hour Claude limit. null: no limit. */
   usage_limit_pct?: number | null;
+  /** The run stops when tokens_used reaches it. null: no budget. */
+  token_budget?: number | null;
+  /** Tokens used by all agents of the run so far (input incl. cache + output). */
+  tokens_used?: number;
   /** Local coding mode (plan review, approvals, Git branch). */
   coding_mode?: boolean;
   phase?: RunPhase | null;
@@ -282,6 +288,10 @@ export interface PlanRead {
   assumptions?: string[];
   /** Up to 3 questions for you; answer them with "Ask for changes". */
   questions?: string[];
+  /** Build order: stages run one after another, the agents of one stage at the same time. */
+  stages?: string[][];
+  /** True: a code-reviewer checks the build at the end (one fix round). */
+  review?: boolean;
   agents: AgentSpecRead[];
   git_branch: string | null;
 }

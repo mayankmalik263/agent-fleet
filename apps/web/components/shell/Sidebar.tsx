@@ -5,13 +5,17 @@ import {
   LayoutDashboard,
   ListTodo,
   MessagesSquare,
+  Moon,
   Network,
   Plug,
   Settings,
+  Sun,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
+import { FormationMark } from "@/components/brand/FormationMark";
+import { useTheme } from "@/hooks/useTheme";
 
 interface NavItem {
   href: string;
@@ -32,15 +36,21 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/settings", label: "Settings", icon: Settings, keepRun: false },
 ];
 
-function Logo() {
+function ThemeToggle() {
+  const [theme, setTheme] = useTheme();
+  const next = theme === "dark" ? "light" : "dark";
+  const Icon = theme === "dark" ? Sun : Moon;
   return (
-    <span
-      aria-hidden
-      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-bold text-white"
-      style={{ background: "linear-gradient(135deg, var(--af-primary), color-mix(in srgb, var(--af-primary) 55%, var(--af-blue)))" }}
+    <button
+      type="button"
+      className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-[12px] text-fg-2 transition-colors hover:bg-panel hover:text-fg md:justify-center xl:justify-start"
+      aria-label={`Switch to the ${next} theme`}
+      title={`Switch to the ${next} theme`}
+      onClick={() => setTheme(next)}
     >
-      AF
-    </span>
+      <Icon aria-hidden size={15} />
+      <span className="max-md:sr-only md:sr-only xl:not-sr-only">{next === "light" ? "Light theme" : "Dark theme"}</span>
+    </button>
   );
 }
 
@@ -61,7 +71,7 @@ export function Sidebar() {
       className="flex shrink-0 border-line-soft bg-bg md:h-screen md:w-14 md:flex-col md:border-r xl:w-48 max-md:w-full max-md:items-center max-md:border-b"
     >
       <div className="flex items-center gap-2 px-3 py-3 md:justify-center xl:justify-start">
-        <Logo />
+        <FormationMark size={24} className="shrink-0 text-fg" />
         <span className="text-[13px] font-semibold md:hidden xl:inline">Agent Fleet</span>
       </div>
       <ul className="flex min-w-0 gap-0.5 overflow-x-auto px-2 max-md:flex-1 md:flex-col md:overflow-visible">
@@ -75,13 +85,16 @@ export function Sidebar() {
                 active ? "bg-panel-2 text-fg" : "text-fg-2 hover:bg-panel hover:text-fg"
               }`}
             >
-              <Icon aria-hidden size={15} className={active ? "text-primary" : undefined} />
+              <Icon aria-hidden size={15} />
               <span className="md:sr-only xl:not-sr-only">{label}</span>
             </Link>
           </li>
         ))}
       </ul>
-      <div className="mt-auto hidden px-3 py-3 text-[10px] text-fg-3 xl:block">Local mode</div>
+      <div className="flex shrink-0 items-center gap-2 px-2 py-2 md:mt-auto md:flex-col md:items-stretch">
+        <ThemeToggle />
+        <span className="hidden px-2 text-[11px] text-fg-3 xl:block">Local mode</span>
+      </div>
     </nav>
   );
 }
