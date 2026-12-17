@@ -28,16 +28,14 @@ from ..services import skills as skill_service
 from ..services.agents import AgentService
 from ..services.approvals import paused_seconds
 from ..services.events import EventService
-from ..services.plans import PlanService
 from ..services.queue import RunQueue
-from ..services.runs import MAX_DESCRIPTION, RunService, is_quick
+from ..services.runs import MAX_DESCRIPTION, RunService
 from ..services.workspace_paths import git_executable, run_folder
 from .agent_defs import AgentDefinition, agents_json, load_definitions
-from .commands import scripts_snapshot
 from .event_mapper import AUTH_ERRORS, StreamMapper
+from .pipeline import BuildPipeline, prepare_pipeline, project_listing, write_scripts_snapshot
 from .policy import MCP_SERVER_NAME, RUN_SCRAPLING_TOOLS, SCRAPLING_SERVER_NAME
 from .prompt import (
-    build_build_prompt,
     build_planning_prompt,
     build_prompt,
     build_quick_prompt,
@@ -176,6 +174,11 @@ class Runner:
                 await asyncio.to_thread(self._fail, run_id, "Claude Code is not ready. " + " ".join(info.problems))
                 return
             command = self.claude_command or [str(info.executable)]
+            pipeline = await asyncio.to_thread(prepare_pipeline, self, run_id)
+            if pipeline is not None:
+                # A planned coding build: Agent Fleet runs the plan itself, one short session per agent.
+                await BuildPipeline(self, pipeline, command).run()
+                return
             prepared = await asyncio.to_thread(self._prepare, run_id)
             if prepared is None:
                 return
@@ -246,41 +249,7 @@ class Runner:
                 profile = "build" if run.phase == RunPhase.BUILD.value else "planning"
             else:
                 profile = "run"
-            mcp_config = {
-                "mcpServers": {
-                    MCP_SERVER_NAME: {
-                        "type": "stdio",
-                        "command": self.python,
-                        # -I (isolated mode): the workspace folder is NOT put on sys.path, so files in it
-                        # (for example a folder named "mcp") cannot shadow or inject Python modules.
-                        "args": ["-I", "-m", "agent_fleet.mcp"],
-                        "env": {
-                            "AGENT_FLEET_DATABASE_URL": self.settings.database_url,
-                            "AGENT_FLEET_WORKSPACE_ID": self.workspace_id,
-                            "AGENT_FLEET_RUN_ID": run.id,
-                            "AGENT_FLEET_LOG_LEVEL": "WARNING",
-                            # Only the tools of this phase (fewer tool schemas = fewer input tokens per call).
-                            "AGENT_FLEET_MCP_PROFILE": profile,
-                        },
-                    }
-                }
-            }
-            if run.web_access:
-                # Scrapling's MCP server (stealth HTTP and browser scraping), with the public-URL guard.
-                mcp_config["mcpServers"][SCRAPLING_SERVER_NAME] = {
-                    "type": "stdio",
-                    "command": self.python,
-                    "args": ["-I", "-m", "agent_fleet.scraping"],
-                    "env": {
-                        "AGENT_FLEET_LOG_LEVEL": "WARNING",
-                        "AGENT_FLEET_SCRAPLING_TOOLS": ",".join(RUN_SCRAPLING_TOOLS),
-                        # download_file saves into the run folder, so only runs that may edit files get it.
-                        "AGENT_FLEET_DOWNLOADS": "1"
-                        if run.permission_policy == PermissionPolicy.WORKSPACE_EDIT
-                        else "0",
-                        "AGENT_FLEET_DOWNLOAD_MAX_MB": str(self.settings.download_max_mb),
-                    },
-                }
+            mcp_config = self.mcp_config(run, profile, scrapling=run.web_access)
             mcp_path = run_dir / "mcp.json"
             mcp_path.write_text(json.dumps(mcp_config, indent=2), encoding="utf-8")
             if run.coding_mode:
@@ -308,6 +277,44 @@ class Runner:
             )
             return request, root_id, {name: d.model for name, d in defs.items()}
 
+    def mcp_config(self, run: Run, profile: str, *, scrapling: bool) -> dict:
+        """The --mcp-config of one Claude Code session: Agent Fleet's tools for this phase (profile), and
+        Scrapling's page tools when the session may read the web."""
+        config: dict = {
+            "mcpServers": {
+                MCP_SERVER_NAME: {
+                    "type": "stdio",
+                    "command": self.python,
+                    # -I (isolated mode): the workspace folder is NOT put on sys.path, so files in it
+                    # (for example a folder named "mcp") cannot shadow or inject Python modules.
+                    "args": ["-I", "-m", "agent_fleet.mcp"],
+                    "env": {
+                        "AGENT_FLEET_DATABASE_URL": self.settings.database_url,
+                        "AGENT_FLEET_WORKSPACE_ID": self.workspace_id,
+                        "AGENT_FLEET_RUN_ID": run.id,
+                        "AGENT_FLEET_LOG_LEVEL": "WARNING",
+                        # Only the tools of this phase (fewer tool schemas = fewer input tokens per call).
+                        "AGENT_FLEET_MCP_PROFILE": profile,
+                    },
+                }
+            }
+        }
+        if scrapling:
+            # Scrapling's MCP server (stealth HTTP and browser scraping), with the public-URL guard.
+            config["mcpServers"][SCRAPLING_SERVER_NAME] = {
+                "type": "stdio",
+                "command": self.python,
+                "args": ["-I", "-m", "agent_fleet.scraping"],
+                "env": {
+                    "AGENT_FLEET_LOG_LEVEL": "WARNING",
+                    "AGENT_FLEET_SCRAPLING_TOOLS": ",".join(RUN_SCRAPLING_TOOLS),
+                    # download_file saves into the run folder, so only runs that may edit files get it.
+                    "AGENT_FLEET_DOWNLOADS": "1" if run.permission_policy == PermissionPolicy.WORKSPACE_EDIT else "0",
+                    "AGENT_FLEET_DOWNLOAD_MAX_MB": str(self.settings.download_max_mb),
+                },
+            }
+        return config
+
     # ------------------------------------------------------------------ local coding mode
     def _prepare_coding(
         self,
@@ -320,9 +327,8 @@ class Runner:
         mcp_path: Path,
         allow_resume: bool,
     ) -> tuple[ExecutionRequest, str, dict[str, str]]:
-        """Planning phase: read-only session that defines agents and proposes a plan. Build phase: resume
-        that session with the planned agents, the approval tool and the picked skills."""
-        plans = PlanService(s, self.workspace_id, EventSource.RUNNER)
+        """Planning phase: read-only session that defines agents and proposes a plan. Build phase of a quick
+        run: one session with the approval tool."""
         events = EventService(s)
         agents_path = run_dir / "agents.json"
 
@@ -343,40 +349,13 @@ class Runner:
             )
 
         if run.phase == RunPhase.BUILD.value:
-            specs = plans.specs(run.id)
+            # A quick run: one session does the task (planned builds run in runner/pipeline.py).
             if run.git_branch is None:
                 self._make_branch(run, cwd, events)
-            snapshot_file = run_dir / "scripts_snapshot.json"
-            if not snapshot_file.exists():
-                # The package.json scripts at the start of the build: a script that an agent changes later
-                # needs the user's approval before it runs.
-                snapshot_file.write_text(json.dumps(scripts_snapshot(cwd)), encoding="utf-8")
-            if is_quick(run):
-                # One session does the task: no subagents, so no agent definitions in its context.
-                agents_path.write_text("{}", encoding="utf-8")
-                earlier = RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1]
-                return request(build_quick_prompt(run, earlier), run.permission_policy, coding_build=True), root_id, {}
-            plugin, problems = skill_service.build_plugin(
-                run_dir, [name for spec in specs for name in spec.skills or []], self.settings
-            )
-            if problems:
-                events.emit(
-                    run,
-                    EventType.EXECUTION_NOTICE,
-                    "Some skills could not be loaded: " + "; ".join(problems)[:500],
-                    source=EventSource.RUNNER,
-                )
-            build_defs = dict(defs)
-            for spec in specs:
-                definition = plans.definition(spec, defs)
-                if plugin is None:
-                    definition.fields.pop("skills", None)
-                build_defs[spec.name] = definition
-            agents_path.write_text(agents_json(build_defs), encoding="utf-8")
-            resume = run.session_id if allow_resume else None
-            prompt = build_build_prompt(run, root_id, specs, resumed=bool(resume))
-            req = request(prompt, run.permission_policy, coding_build=True, resume_session_id=resume, plugin_dir=plugin)
-            return req, root_id, {name: d.model for name, d in build_defs.items()}
+            write_scripts_snapshot(run_dir, cwd)
+            agents_path.write_text("{}", encoding="utf-8")  # no subagents, so no definitions in its context
+            earlier = RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1]
+            return request(build_quick_prompt(run, earlier), run.permission_policy, coding_build=True), root_id, {}
 
         # Planning phase (first plan, or a revision the user asked for).
         agents_path.write_text(agents_json(defs), encoding="utf-8")
@@ -388,7 +367,7 @@ class Runner:
         else:
             skills = [(info.name, info.description) for info in skill_service.available_skills(self.settings)]
             earlier = RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1]
-            prompt = build_planning_prompt(run, root_id, defs, skills, earlier)
+            prompt = build_planning_prompt(run, root_id, defs, skills, earlier, project_listing(cwd))
             if pending:
                 prompt += f"\nThe user reviewed an earlier plan and asked for these changes:\n{pending}\n"
             req = request(prompt, PermissionPolicy.READ_ONLY)
@@ -439,7 +418,7 @@ class Runner:
                 EventService(s).emit(run, EventType.EXECUTION_NOTICE, message, source=EventSource.RUNNER)
 
     async def _keep_going_checked(self, run_id: str, mapper: StreamMapper) -> bool:
-        """Stop when the run reached its optional usage limit, or when the lease says so."""
+        """Stop when the run reached its optional usage limit or token budget, or when the lease says so."""
         if mapper.state.usage_limit_reached:
             return False
         return await asyncio.to_thread(self._keep_going, run_id)

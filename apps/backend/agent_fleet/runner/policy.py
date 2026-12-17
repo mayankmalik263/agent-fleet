@@ -137,21 +137,26 @@ CODING_DENY = (
 )
 
 
-def coding_build_args(settings: Settings, *, web_access: bool, skills: bool) -> list[str]:
+def coding_build_args(
+    settings: Settings, *, web_access: bool, skills: bool, tools: list[str] | None = None
+) -> list[str]:
     """The build phase of a local coding run.
 
     Edits inside the project are accepted (acceptEdits). Bash is NOT pre-approved: every command that
     Claude Code itself does not consider read-only goes to Agent Fleet's approve_tool_use tool, which
     allows it, asks the user in the dashboard, or denies it (runner/commands.py). Never bypassPermissions.
+    tools: a planned agent's own built-in tools. They never widen the build's tools and never include Agent.
     """
     web = list(WEB_TOOLS) if web_access else []
     extra = ["Skill"] if skills else []
-    tools = [*READ_TOOLS, *EDIT_TOOLS, *web, *extra]
+    names = [*READ_TOOLS, *EDIT_TOOLS, *web, *extra]
+    if tools is not None:
+        names = [t for t in names if t in tools and t != "Agent"]
     downloads = [f"mcp__{SCRAPLING_SERVER_NAME}__{DOWNLOAD_TOOL}"] if web_access else []
-    allowed = [*READ_TOOLS, "Edit", "Write", *web, *extra, *mcp_tool_rules(web=web_access), *downloads]
+    allowed = [t for t in names if t != "Bash"] + [*mcp_tool_rules(web=web_access), *downloads]
     return [
         "--tools",
-        ",".join(tools),
+        ",".join(names),
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",

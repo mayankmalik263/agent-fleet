@@ -11,9 +11,11 @@ Scenario comes from FAKE_CLAUDE_SCENARIO:
 - hang:       prints init, then sleeps (for timeout and cancellation tests).
 - auth:       reports an authentication api_retry, then an error result.
 - coding:     local coding mode. Planning phase: defines two agents and proposes a plan through the real
-              MCP server. Build phase: asks the approval tool (as Claude Code does for permission prompts)
-              about an allowed command and a command that waits for the user, then completes the run.
-              FAKE_CLAUDE_ARGS_FILE: append the command-line arguments of each start (JSON lines).
+              MCP server. Build phase (one session per planned agent): the agent writes a file; the coder
+              asks the approval tool (as Claude Code does for permission prompts) about an allowed command
+              and a command that waits for the user; the code-reviewer answers with FAKE_REVIEW_VERDICT
+              (default "Ship."); FAKE_FAIL_AGENT names an agent whose session fails.
+              FAKE_CLAUDE_ARGS_FILE: append {"args", "prompt"} of each start (JSON lines).
 """
 
 import asyncio
@@ -170,7 +172,7 @@ async def coding(prompt: str) -> None:
 
     if os.environ.get("FAKE_CLAUDE_ARGS_FILE"):
         with open(os.environ["FAKE_CLAUDE_ARGS_FILE"], "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(ARGS) + "\n")
+            fh.write(json.dumps({"args": ARGS, "prompt": prompt}) + "\n")
     server = json.load(open(arg("--mcp-config"), encoding="utf-8"))["mcpServers"]["agent-fleet"]
     run_id = server["env"]["AGENT_FLEET_RUN_ID"]
     params = StdioServerParameters(command=server["command"], args=server["args"], env=server["env"])
@@ -204,19 +206,49 @@ async def coding(prompt: str) -> None:
                     "run_id": run_id,
                     "summary": "Build the feature with one coder and test it.",
                     "steps": ["Code", "Test"],
+                    "stages": [["coder-app"], ["tester-1"]],
                 },
             )
             result("Plan proposed.")
             return
-        # Build phase: Claude Code asks the permission prompt tool for commands it does not allow itself.
-        answers = []
-        for command in ("npm install", "rm -rf build"):
-            text = await call(
-                "approve_tool_use", {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": None}
+        if "one agent of Agent Fleet coding run" not in prompt:
+            # A quick run: one session asks the approval tool and completes the run itself.
+            answers = []
+            for command in ("npm install", "rm -rf build"):
+                text = await call(
+                    "approve_tool_use", {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": None}
+                )
+                answers.append(json.loads(text)["behavior"])
+            await call("complete_run", {"run_id": run_id, "final_summary": "Built. Answers: " + ",".join(answers)})
+            result("Built.")
+            return
+        # Build phase of a planned run: one session per planned agent, started by Agent Fleet's pipeline.
+        name = prompt.split("You are ", 1)[1].split(",", 1)[0]
+        listed = sorted(t.name for t in (await c.list_tools()).tools)
+        assert listed == ["approve_tool_use"], listed
+        assistant(
+            [{"type": "tool_use", "id": f"toolu_{name}_w", "name": "Write", "input": {"file_path": f"{name}.txt"}}],
+            usage={"input_tokens": 30, "output_tokens": 9},
+        )
+        tool_result(f"toolu_{name}_w", "written")
+        if name == os.environ.get("FAKE_FAIL_AGENT"):
+            result("Could not build it.", error=True, subtype="error_during_execution")
+            return
+        report = f"{name} done."
+        if name == "coder-app":
+            # Claude Code asks the permission prompt tool for commands it does not allow itself.
+            answers = []
+            for command in ("npm install", "rm -rf build"):
+                text = await call(
+                    "approve_tool_use", {"tool_name": "Bash", "input": {"command": command}, "tool_use_id": None}
+                )
+                answers.append(json.loads(text)["behavior"])
+            report += " Answers: " + ",".join(answers)
+        if name == "code-reviewer":
+            report = "What this change does: it adds the feature.\nVerdict: " + os.environ.get(
+                "FAKE_REVIEW_VERDICT", "Ship."
             )
-            answers.append(json.loads(text)["behavior"])
-        await call("complete_run", {"run_id": run_id, "final_summary": "Built. Answers: " + ",".join(answers)})
-        result("Built.")
+        result(report)
 
 
 async def main() -> None:
@@ -304,6 +336,16 @@ async def main() -> None:
                 }
             )
             assistant([{"type": "text", "text": "Still searching."}])
+        time.sleep(60)
+        result("Should not be reached.")
+    elif SCENARIO == "token_budget":
+        # Each API message arrives twice: first with a small, early output count, then the full one. The run
+        # passes a 50,000-token budget and keeps working: the runner must stop it.
+        init()
+        for i in range(3):
+            big = {"input_tokens": 4, "cache_read_input_tokens": 20_000, "output_tokens": 1}
+            assistant([{"type": "text", "text": f"Step {i}."}], msg_id=f"msg_budget_{i}", usage=big)
+            assistant([], msg_id=f"msg_budget_{i}", usage={**big, "output_tokens": 800})
         time.sleep(60)
         result("Should not be reached.")
     elif SCENARIO == "crash":

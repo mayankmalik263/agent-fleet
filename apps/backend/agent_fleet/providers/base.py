@@ -42,6 +42,8 @@ class ExecutionRequest:
     resume_session_id: str | None = None  # continue the planning session (--resume)
     plugin_dir: Path | None = None  # the run's skills plugin (--plugin-dir)
     add_dirs: list[Path] = field(default_factory=list)  # more folders the agents may read (--add-dir)
+    # One planned agent of the build pipeline: only these built-in tools (never Agent).
+    tools: list[str] | None = None
     # Seconds the run waited for the user's approvals; they do not count toward the timeout.
     paused_seconds: Callable[[], float] | None = None
 

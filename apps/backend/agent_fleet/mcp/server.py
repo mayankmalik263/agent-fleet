@@ -78,6 +78,8 @@ TOOL_PROFILES: dict[str, frozenset[str]] = {
     "run": frozenset({"complete_run", "fail_run"}),
     "planning": frozenset({"define_agent", "remove_agent", "propose_plan", "complete_run", "fail_run"}),
     "build": frozenset({"complete_run", "fail_run", "approve_tool_use"}),
+    # One planned agent in the build pipeline: only the permission prompt tool, never complete_run.
+    "agent": frozenset({"approve_tool_use"}),
 }
 PROFILE_INSTRUCTIONS = "Agent Fleet run tools. Report real results only."
 
@@ -397,16 +399,18 @@ def build_server(ctx: ToolContext) -> MCPServer:
         run_id: str,
         summary: str,
         steps: list[str],
+        stages: list[list[str]] | None = None,
+        review: bool = True,
         assumptions: list[str] | None = None,
         questions: list[str] | None = None,
     ) -> dict[str, Any]:
         """Planning phase of a coding run: give the plan to the user for review. Define all agents first.
-        assumptions: what you assumed where the task is not explicit. questions: at most 3 questions for the
-        user when the task is unclear (the user answers with "Ask for changes"). After this call, stop: end
-        your turn with a short note. The build phase starts only after the user approves."""
+        stages: build order, e.g. [["coder-a","coder-b"],["tester"]]; stages run in turn, agents of a stage in
+        parallel, each agent once. review: true adds a code-reviewer at the end (false for websites).
+        questions: at most 3. Then stop; the build starts after the user approves."""
         with ctx.session() as s:
             run = PlanService(s, ctx.workspace_id, src).propose(
-                ctx.check_run(run_id), summary, steps, assumptions, questions
+                ctx.check_run(run_id), summary, steps, assumptions, questions, stages, review
             )
             return {"status": "waiting_for_user_review", "phase": run.phase}
 

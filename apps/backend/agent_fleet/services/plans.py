@@ -1,9 +1,10 @@
 """The plan of a local coding run: the agents the orchestrator plans, their briefs, and the plan itself.
 
 Planning phase: the orchestrator (normally Opus) reads the project, calls define_agent once for each agent
-(a fixed role or a new custom agent, always with a detailed brief), then propose_plan. The run then waits
-for the user's review. In the build phase each planned agent becomes one Claude Code subagent: its brief is
-added to the base role's instructions.
+(a fixed role or a new custom agent, always with a detailed brief), then propose_plan with the order of the
+agents (stages). The run then waits for the user's review. In the build phase Agent Fleet itself runs each
+planned agent as its own short Claude Code session (runner/pipeline.py): its brief is added to the base
+role's instructions. No orchestrator session waits during the build.
 """
 
 import re
@@ -98,10 +99,64 @@ def _overlap(a: str, b: str) -> bool:
     return base_a == base_b or base_b.startswith(base_a + "/") or base_a.startswith(base_b + "/")
 
 
+# The default order of the build when the plan gives no stages: earlier rank, earlier stage.
+ROLE_RANK = {"designer": 0, "researcher": 0, "analyst": 0, "tester": 2, "reviewer": 3, "code-reviewer": 3}
+
+
+def writes_files(spec: RunAgentSpec) -> bool:
+    """True when the agent may change project files (a coder, or a custom agent with Edit or Write)."""
+    if spec.base_role in CODING_ROLES:
+        return True
+    return spec.base_role == CUSTOM_ROLE and bool({"Edit", "Write"} & set(spec.tools or []))
+
+
+def default_stages(specs: list[RunAgentSpec]) -> list[list[str]]:
+    ranks: dict[int, list[str]] = {}
+    for spec in specs:
+        ranks.setdefault(ROLE_RANK.get(spec.base_role, 1), []).append(spec.name)
+    return [ranks[r] for r in sorted(ranks)]
+
+
+def plan_stages(run: Run, specs: list[RunAgentSpec]) -> list[list[str]]:
+    """The approved order of the build: stages run one after another, the agents of one stage in parallel."""
+    names = {s.name for s in specs}
+    stored = (run.plan_json or {}).get("stages")
+    if isinstance(stored, list):
+        stages = [[n for n in stage if n in names] for stage in stored if isinstance(stage, list)]
+        stages = [stage for stage in stages if stage]
+        placed = {n for stage in stages for n in stage}
+        missing = [s.name for s in specs if s.name not in placed]
+        return stages + ([missing] if missing else [])
+    return default_stages(specs)
+
+
 def role_tools(definition: AgentDefinition) -> set[str] | None:
     """The tools a fixed role may use (None: all tools of the run except the disallowed ones)."""
     tools = definition.fields.get("tools")
     return set(tools) if isinstance(tools, list) else None
+
+
+def _check_stages(stages: list[list[str]], specs: list[RunAgentSpec]) -> list[list[str]]:
+    """Every planned agent exactly once; no empty stage."""
+    names = {s.name for s in specs}
+    seen: list[str] = []
+    clean: list[list[str]] = []
+    for stage in stages:
+        stage = [str(n).strip().lower() for n in stage or [] if str(n).strip()]
+        if not stage:
+            continue
+        unknown = [n for n in stage if n not in names]
+        if unknown:
+            raise ValidationFailedError(f"stages name agents that are not defined: {', '.join(unknown)}")
+        twice = [n for n in stage if n in seen or stage.count(n) > 1]
+        if twice:
+            raise ValidationFailedError(f"stages: each agent runs once; repeated: {', '.join(sorted(set(twice)))}")
+        seen += stage
+        clean.append(stage)
+    missing = sorted(names - set(seen))
+    if missing:
+        raise ValidationFailedError(f"stages: these agents have no stage: {', '.join(missing)}")
+    return clean
 
 
 class PlanService:
@@ -248,6 +303,8 @@ class PlanService:
         steps: list[str],
         assumptions: list[str] | None = None,
         questions: list[str] | None = None,
+        stages: list[list[str]] | None = None,
+        review: bool = True,
     ) -> Run:
         run = self._planning_run(run_id)
         summary = (summary or "").strip()
@@ -256,8 +313,10 @@ class PlanService:
         clean_steps = [s.strip() for s in steps if s and s.strip()]
         if not clean_steps:
             raise ValidationFailedError("steps: give the plan as a list of steps")
-        if not self.specs(run.id):
+        specs = self.specs(run.id)
+        if not specs:
             raise ValidationFailedError("Define the agents with define_agent before you propose the plan")
+        order = _check_stages(stages, specs) if stages else default_stages(specs)
         plan: dict[str, Any] = dict(run.plan_json or {})
         plan.update(
             {
@@ -265,6 +324,8 @@ class PlanService:
                 "steps": [redact_text(s, 2_000) for s in clean_steps[:60]],
                 "assumptions": _clean_list(assumptions, 10),
                 "questions": _clean_list(questions, MAX_PLAN_QUESTIONS),
+                "stages": order,
+                "review": bool(review),
                 "proposed_at": utcnow().isoformat(),
             }
         )
@@ -313,6 +374,8 @@ class PlanService:
             "revisions": plan.get("revisions") or [],
             "assumptions": plan.get("assumptions") or [],
             "questions": plan.get("questions") or [],
+            "stages": plan_stages(run, self.specs(run.id)),
+            "review": bool(plan.get("review", True)),
             "agents": agents,
             "git_branch": run.git_branch,
         }

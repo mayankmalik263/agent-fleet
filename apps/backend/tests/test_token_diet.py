@@ -18,7 +18,7 @@ from agent_fleet.database import session_scope
 from agent_fleet.mcp.server import TOOL_PROFILES, apply_profile, build_server
 from agent_fleet.models import Run
 from agent_fleet.runner.agent_defs import agents_json, load_definitions
-from agent_fleet.runner.prompt import build_build_prompt, build_planning_prompt, build_prompt, build_quick_prompt
+from agent_fleet.runner.prompt import build_agent_prompt, build_planning_prompt, build_prompt, build_quick_prompt
 from agent_fleet.services.approvals import ApprovalService
 from agent_fleet.services.runs import NewRun, RunService, choose_coding_size, is_quick
 
@@ -83,7 +83,7 @@ def test_prompts_stay_short(coding_on, session_factory, workspace_id):  # noqa: 
     with session_scope(session_factory) as s:
         run = s.get(Run, run_id)
         planning = build_planning_prompt(run, "root", load_definitions(coding=True), [])
-        build = build_build_prompt(run, "root", [], resumed=True)
+        build = build_agent_prompt(run, "coder-a", "ROLE AND BRIEF", [], [])
         quick = build_quick_prompt(run)
     for text in (normal, planning, build, quick):
         assert "register_agent" not in text and "create_task" not in text
@@ -160,7 +160,7 @@ def test_quick_run_through_the_runner(coding_on, session_factory, workspace_id, 
     run = get_run(session_factory, run_id)
     assert run.status == RunStatus.COMPLETED, run.error_message
     assert run.git_branch == f"agent-fleet/{run_id[:8]}"
-    (start,) = [json.loads(line) for line in args_file.read_text(encoding="utf-8").splitlines()]
+    (start,) = [json.loads(line)["args"] for line in args_file.read_text(encoding="utf-8").splitlines()]
     assert start[start.index("--model") + 1] == "sonnet"
     assert "--resume" not in start and "--permission-prompt-tool" in start
     run_dir = get_settings().data_dir / "runs" / run_id
@@ -272,10 +272,9 @@ def test_prompts_ask_for_assumptions_review_and_self_check(coding_on, session_fa
     with session_scope(session_factory) as s:
         run = s.get(Run, run_id)
         planning = build_planning_prompt(run, "root", load_definitions(coding=True), [])
-        build = build_build_prompt(run, "root", [], resumed=True)
         quick = build_quick_prompt(run)
-    assert "assumptions" in planning and "questions" in planning and "Do not plan a reviewer" in planning
-    assert "ALWAYS start the code-reviewer" in build and "review verdict" in build
+    assert "assumptions" in planning and "questions" in planning and "Do not define a code-reviewer" in planning
+    assert "stages" in planning and "review" in planning and "You are NOT called" in planning
     assert CODING_RULES in quick and "git diff" in quick and "assumptions" in quick
 
 

@@ -70,6 +70,32 @@ function AgentCard({ runId, agent, canSave }: { runId: string; agent: AgentSpecR
   );
 }
 
+/** The order in which Agent Fleet starts the agents after approval (no orchestrator waits meanwhile). */
+function BuildOrder({ stages, review }: { stages: string[][]; review: boolean }) {
+  return (
+    <div aria-label="Build order">
+      <h4 className="af-label mb-1">Build order</h4>
+      <ol className="list-decimal pl-5 text-[12px] text-fg-2">
+        {stages.map((stage, i) => (
+          <li key={i}>
+            <span className="font-mono text-fg">{stage.join(", ")}</span>
+            {stage.length > 1 ? <span className="text-fg-3"> (at the same time)</span> : null}
+          </li>
+        ))}
+        {review ? (
+          <li>
+            <span className="font-mono text-fg">code-reviewer</span>
+            <span className="text-fg-3"> (one fix round if it finds a real bug)</span>
+          </li>
+        ) : null}
+      </ol>
+      <p className="mt-1 text-[12px] text-fg-3">
+        Agent Fleet starts each agent itself, in this order. Each agent gets only its brief and the reports of the agents before it.
+      </p>
+    </div>
+  );
+}
+
 function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
   const copy = useMutation({ mutationFn: () => api.copyBriefs(run.id) });
   return (
@@ -105,6 +131,7 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
           </ul>
         </div>
       ) : null}
+      {plan.stages?.length ? <BuildOrder stages={plan.stages} review={plan.review !== false} /> : null}
       <div>
         <h4 className="af-label mb-1.5">Agents ({plan.agents.length})</h4>
         <ul className="flex flex-col gap-2">

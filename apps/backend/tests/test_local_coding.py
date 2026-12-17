@@ -11,10 +11,18 @@ import pytest
 from sqlalchemy import select
 
 from agent_fleet.core.config import get_settings
-from agent_fleet.core.enums import ApprovalStatus, EventSource, PermissionPolicy, RunPhase, RunStatus
+from agent_fleet.core.enums import (
+    AgentStatus,
+    ApprovalStatus,
+    EventSource,
+    PermissionPolicy,
+    RunPhase,
+    RunStatus,
+    TaskStatus,
+)
 from agent_fleet.core.errors import ValidationFailedError
 from agent_fleet.database import session_scope
-from agent_fleet.models import ApprovalRequest, Run
+from agent_fleet.models import Agent, ApprovalRequest, Run, Task
 from agent_fleet.providers.base import ExecutionRequest
 from agent_fleet.providers.claude_code import build_args
 from agent_fleet.runner.commands import decide_command, decide_tool_use, scripts_snapshot
@@ -343,7 +351,8 @@ def test_coding_build_flags(tmp_path):
 
 
 # ---------------------------------------------------------------------- whole flow with the fake CLI
-def test_plan_approve_build_with_fake_claude(coding_on, session_factory, workspace_id, monkeypatch, tmp_path):
+def plan_and_approve(session_factory, workspace_id, monkeypatch, tmp_path):
+    """Plan a run with the fake CLI and approve the plan. Returns (run_id, project, args file, runner)."""
     import subprocess
 
     project = tmp_path / "project"
@@ -353,18 +362,18 @@ def test_plan_approve_build_with_fake_claude(coding_on, session_factory, workspa
     monkeypatch.setenv("FAKE_CLAUDE_SCENARIO", "coding")
     monkeypatch.setenv("FAKE_CLAUDE_ARGS_FILE", str(args_file))
     run_id = coding_run(session_factory, workspace_id, project)
-
     runner = make_runner(session_factory)
     runner.python = sys.executable
     asyncio.run(claim_and_execute(runner))
     run = get_run(session_factory, run_id)
     assert run.status == RunStatus.AWAITING_APPROVAL and run.phase == RunPhase.PLAN_REVIEW.value, run.error_message
     assert run.runner_device_id is None and run.lease_expires_at is None
-    first_session = run.session_id
-
     with session_scope(session_factory) as s:
         RunService(s, workspace_id, EventSource.API).approve_plan(run_id)
+    return run_id, project, args_file, runner
 
+
+def build_with_approvals(session_factory, workspace_id, runner, run_id) -> None:
     def approve_when_asked() -> None:
         deadline = time.time() + 60
         while time.time() < deadline:
@@ -380,23 +389,160 @@ def test_plan_approve_build_with_fake_claude(coding_on, session_factory, workspa
     asyncio.run(claim_and_execute(runner))
     helper.join(5)
 
+
+def starts(args_file: Path) -> list[dict]:
+    return [json.loads(line) for line in args_file.read_text(encoding="utf-8").splitlines()]
+
+
+def agent_rows(session_factory, run_id: str) -> dict[str, Agent]:
+    with session_scope(session_factory) as s:
+        rows = s.scalars(select(Agent).where(Agent.run_id == run_id)).all()
+        for row in rows:
+            s.expunge(row)
+        return {row.name: row for row in rows}
+
+
+def test_plan_approve_build_with_fake_claude(coding_on, session_factory, workspace_id, monkeypatch, tmp_path):
+    """The planning session plans; after approval Agent Fleet runs each agent as its own session."""
+    import subprocess
+
+    run_id, project, args_file, runner = plan_and_approve(session_factory, workspace_id, monkeypatch, tmp_path)
+    first_session = get_run(session_factory, run_id).session_id
+    build_with_approvals(session_factory, workspace_id, runner, run_id)
+
     run = get_run(session_factory, run_id)
     assert run.status == RunStatus.COMPLETED, run.error_message
-    assert run.final_summary == "Built. Answers: allow,allow"
+    assert run.session_id == first_session  # agent sessions do not replace the planning session
     assert run.git_branch == f"agent-fleet/{run_id[:8]}"
     branch = subprocess.run(  # noqa: S607
         ["git", "branch", "--show-current"], cwd=project, capture_output=True, text=True, check=True
     ).stdout.strip()
     assert branch == run.git_branch
-    starts = [json.loads(line) for line in args_file.read_text(encoding="utf-8").splitlines()]
-    planning, build = starts
-    assert planning[planning.index("--permission-prompts") + 1] == "none"
-    assert planning[planning.index("--model") + 1] == "opus"
-    assert build[build.index("--resume") + 1] == first_session
-    assert "--permission-prompt-tool" in build
-    agents = json.loads((get_settings().data_dir / "runs" / run_id / "agents.json").read_text(encoding="utf-8"))
-    assert {"coder-app", "tester-1"} <= set(agents)
-    assert "YOUR BRIEF" in agents["coder-app"]["prompt"] and agents["coder-app"]["model"] == "sonnet"
+    summary = run.final_summary or ""
+    assert "**coder-app**: coder-app done. Answers: allow,allow" in summary
+    assert "**tester-1**" in summary and "Verdict: Ship." in summary
+    assert f"`{run.git_branch}` and are not committed" in summary
+
+    planning, *build = starts(args_file)
+    assert planning["args"][planning["args"].index("--model") + 1] == "opus"
+    assert [s["prompt"].split("You are ", 1)[1].split(",")[0] for s in build] == [
+        "coder-app",
+        "tester-1",
+        "code-reviewer",
+    ]
+    for start in build:
+        args = start["args"]
+        assert "--resume" not in args and "--permission-prompt-tool" in args
+        assert args[args.index("--model") + 1] == "sonnet"
+        assert "Agent" not in args[args.index("--tools") + 1].split(",")
+    coder = build[0]
+    assert "YOUR BRIEF" in coder["prompt"] and "Add a feature" in coder["prompt"]
+    assert "Do not commit" in coder["prompt"]
+    tester = build[1]
+    assert "### coder-app\ncoder-app done." in tester["prompt"]  # the earlier agent's report
+
+    agents = agent_rows(session_factory, run_id)
+    root = agents["orchestrator"]
+    for name in ("coder-app", "tester-1", "code-reviewer"):
+        assert agents[name].parent_agent_id == root.id
+        assert agents[name].status == AgentStatus.COMPLETED
+        # The fake's stream reports 9 output tokens; its final result says 50 (exact): the result wins.
+        assert agents[name].output_tokens == 50 and agents[name].input_tokens == 100
+    with session_scope(session_factory) as s:
+        tasks = s.scalars(select(Task).where(Task.run_id == run_id)).all()
+        assert sorted(t.status for t in tasks) == [TaskStatus.COMPLETED] * 3
+        assert any((t.result_summary or "").startswith("coder-app done") for t in tasks)
+    assert (run.usage_json or {}).get("sessions") == 4  # planning + 3 agents
+    assert run.tokens_used > 0
+
+
+def test_review_asks_for_fixes_once(coding_on, session_factory, workspace_id, monkeypatch, tmp_path):
+    run_id, _project, args_file, runner = plan_and_approve(session_factory, workspace_id, monkeypatch, tmp_path)
+    monkeypatch.setenv("FAKE_REVIEW_VERDICT", "fix 1 first.")
+    build_with_approvals(session_factory, workspace_id, runner, run_id)
+    run = get_run(session_factory, run_id)
+    assert run.status == RunStatus.COMPLETED, run.error_message
+    names = [s["prompt"].split("You are ", 1)[1].split(",")[0] for s in starts(args_file)[1:]]
+    # One fix round only: the coder fixes, the tester checks again, the reviewer does not run again.
+    assert names == ["coder-app", "tester-1", "code-reviewer", "coder-app-fix", "tester-1-recheck"]
+    fix_prompt = starts(args_file)[4]["prompt"]
+    assert "FIX ROUND" in fix_prompt and "Verdict: fix 1 first." in fix_prompt
+    assert "fixed the review findings in one fix round" in (run.final_summary or "")
+
+
+def test_a_failed_agent_stops_the_build(coding_on, session_factory, workspace_id, monkeypatch, tmp_path):
+    run_id, _project, args_file, runner = plan_and_approve(session_factory, workspace_id, monkeypatch, tmp_path)
+    monkeypatch.setenv("FAKE_FAIL_AGENT", "coder-app")
+    asyncio.run(claim_and_execute(runner))
+    run = get_run(session_factory, run_id)
+    assert run.status == RunStatus.FAILED
+    assert (run.error_message or "").startswith("The agent coder-app failed")
+    names = [s["prompt"].split("You are ", 1)[1].split(",")[0] for s in starts(args_file)[1:]]
+    assert names == ["coder-app"]  # the tester never started
+
+
+def test_plan_stages_are_checked(coding_on, session_factory, workspace_id):
+    from agent_fleet.services.plans import default_stages
+
+    run_id = coding_run(session_factory, workspace_id)
+    with session_scope(session_factory) as s:
+        plans = PlanService(s, workspace_id, EventSource.MCP)
+        plans.define_agent(run_id, "coder-a", "coder", "sonnet", "Builds part A.", BRIEF, ["src/a/"])
+        plans.define_agent(run_id, "coder-b", "coder", "sonnet", "Builds part B.", BRIEF, ["src/b/"])
+        plans.define_agent(run_id, "tester-1", "tester", "haiku", "Tests the parts.", BRIEF, ["tests/"])
+        plans.define_agent(run_id, "designer-1", "designer", "sonnet", "Designs the screen.", BRIEF, [])
+        specs = plans.specs(run_id)
+        assert default_stages(specs) == [["designer-1"], ["coder-a", "coder-b"], ["tester-1"]]
+        for stages, error in (
+            ([["coder-a"], ["coder-b"], ["tester-1"]], "no stage: designer-1"),
+            ([["coder-a", "coder-a"], ["coder-b", "tester-1", "designer-1"]], "repeated: coder-a"),
+            ([["nobody"]], "not defined: nobody"),
+        ):
+            with pytest.raises(ValidationFailedError, match=error):
+                plans.propose(run_id, "Build the two parts and test them.", ["Build"], stages=stages)
+        order = [["designer-1", "coder-a"], ["coder-b"], ["tester-1"]]
+        plans.propose(run_id, "Build the two parts and test them.", ["Build"], stages=order, review=False)
+        read = plans.read(run_id)
+        assert read["stages"] == order and read["review"] is False
+
+
+def test_pipeline_agent_tools_and_usage_sum():
+    from agent_fleet.runner.event_mapper import add_usage
+    from agent_fleet.runner.policy import coding_build_args
+
+    settings = get_settings()
+    args = coding_build_args(settings, web_access=False, skills=False, tools=["Read", "Grep", "Bash", "Agent"])
+    assert args[args.index("--tools") + 1] == "Read,Grep,Bash"
+    allowed = args[args.index("--allowedTools") + 1].split(",")
+    assert "Bash" not in allowed and "Agent" not in allowed and "Read" in allowed
+    total = add_usage(
+        {"usage": {"input_tokens": 10}, "estimated_cost_usd": 0.5, "num_turns": 3, "plan_usage": {"x": 1}},
+        {"usage": {"input_tokens": 5, "output_tokens": 2}, "estimated_cost_usd": 0.25, "num_turns": 2},
+    )
+    assert total["usage"] == {"input_tokens": 15, "output_tokens": 2}
+    assert total["estimated_cost_usd"] == 0.75 and total["num_turns"] == 5
+    assert total["plan_usage"] == {"x": 1} and total["sessions"] == 2
+
+
+def test_project_listing(tmp_path):
+    from agent_fleet.runner.pipeline import project_listing
+
+    assert project_listing(tmp_path) == "(the folder is empty)"
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("x", encoding="utf-8")
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "big.js").write_text("x", encoding="utf-8")
+    assert project_listing(tmp_path) == "src/app.py"
+    for i in range(5):
+        (tmp_path / f"f{i}.txt").write_text("x", encoding="utf-8")
+    assert project_listing(tmp_path, limit=3).endswith("... and 3 more files")
+
+
+def test_review_verdict():
+    from agent_fleet.runner.pipeline import needs_fix
+
+    assert needs_fix("...\nVerdict: fix 1, 3 first.")
+    assert not needs_fix("...\nVerdict: Ship.")
 
 
 # ---------------------------------------------------------------------- API
@@ -481,15 +627,15 @@ def test_skills_plugin_copies_only_allowed_skills(db_url, monkeypatch, tmp_path)
         get_settings.cache_clear()
 
 
-def test_build_prompt_commits_only_after_passing_tests(coding_on, session_factory, workspace_id):
-    from agent_fleet.runner.prompt import build_build_prompt
+def test_pipeline_agents_never_commit(coding_on, session_factory, workspace_id):
+    from agent_fleet.runner.prompt import build_agent_prompt
 
     run_id = coding_run(session_factory, workspace_id)
     with session_scope(session_factory) as s:
-        prompt = build_build_prompt(s.get(Run, run_id), "root-id", [], resumed=True)
-    assert "Commit only when a real test run in this build passed" in prompt
+        prompt = build_agent_prompt(s.get(Run, run_id), "coder-a", "ROLE AND BRIEF", [], [])
+    assert "Do not commit and do not push" in prompt
     assert "Never send the same command again" in prompt
-    assert "Never push" in prompt
+    assert "ROLE AND BRIEF" in prompt
 
 
 def test_run_completes_while_an_approval_waits(coding_on, session_factory, workspace_id):

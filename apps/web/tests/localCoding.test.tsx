@@ -116,6 +116,7 @@ describe("New Run in coding mode", () => {
     expect(screen.getByRole("radio", { name: /Decide for me/ })).toBeChecked();
     expect(screen.getByText("Quick runs use Sonnet unless you pick a model here.")).toBeInTheDocument();
     await user.click(screen.getByRole("radio", { name: /Plan first/ }));
+    await user.click(screen.getByRole("button", { name: "200k" }));
     await user.click(screen.getByRole("button", { name: "Start run" }));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(bodyOf(fetchMock, "/api/v1/runs")).toMatchObject({
@@ -225,6 +226,20 @@ describe("Plan review", () => {
     const questions = await screen.findByRole("note", { name: "Questions for you" });
     expect(within(questions).getByText("Should codes stack?")).toBeInTheDocument();
     expect(screen.getByText("Prices are Decimal")).toBeInTheDocument();
+  });
+
+  it("shows the build order with parallel stages and the review", async () => {
+    mockFetch({
+      "GET /api/v1/runs/run-1/plan": plan({ stages: [["db-expert", "coder-ui"], ["tester-1"]], review: true }),
+    });
+    renderWithClient(<PlanReview run={reviewRun} />);
+    const order = await screen.findByLabelText("Build order");
+    const items = within(order).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      "db-expert, coder-ui (at the same time)",
+      "tester-1",
+      "code-reviewer (one fix round if it finds a real bug)",
+    ]);
   });
 
   it("shows the agents and briefs, saves a custom agent and approves", async () => {

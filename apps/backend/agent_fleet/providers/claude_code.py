@@ -26,7 +26,9 @@ WATCH_INTERVAL = 2.0
 
 def build_args(command: list[str], request: ExecutionRequest, settings: Settings) -> list[str]:
     if request.coding_build:
-        policy = coding_build_args(settings, web_access=request.web_access, skills=request.plugin_dir is not None)
+        policy = coding_build_args(
+            settings, web_access=request.web_access, skills=request.plugin_dir is not None, tools=request.tools
+        )
     else:
         policy = policy_args(request.permission_policy, settings, web_access=request.web_access)
         policy = ["--permission-prompts", "none", *policy]
