@@ -44,3 +44,21 @@ DEALINGS IN THE SOFTWARE.
 - This repository has no license file, so no text was copied. Agent Fleet uses only its ideas, in its own
   words: think before coding (state assumptions, ask when unclear), simplicity first, surgical changes, and
   goal-driven checks.
+
+## Website design pack (`skills/website-craft/`)
+
+- **motion-anything** (nexu-io): https://github.com/nexu-io/motion-anything, commit `2b78043` (2026-11-17).
+  Copied: the 84 web effects in `recipes/web/` into `skills/website-craft/effects/` (code unchanged; each
+  `SKILL.md` renamed to `HOW.md`; `INDEX.md` generated). License: Apache License 2.0 (`effects/LICENSE`);
+  upstream credits, including the React Bits ports used with the author's permission, in
+  `effects/ATTRIBUTION.md`; our changes in `effects/NOTICE.md`.
+- **gsap-skills** (GreenSock): https://github.com/greensock/gsap-skills, commit `aed9cfd`. Copied: seven
+  official skill files into `skills/website-craft/references/gsap/`. License: MIT, Copyright (c) 2026
+  GreenSock (`references/gsap/LICENSE`).
+- **taste-skill** (Leonxlnx): https://github.com/Leonxlnx/taste-skill, MIT. No text or code copied; the pack
+  uses some of its ideas in its own words (the kind of business sets the look, one idea per screen, a hero
+  entrance plus one or two big moments, hover states, real photographs, shaders only where the trade fits).
+- Libraries the agents install from npm in the user's project (not shipped with Agent Fleet): GSAP (free
+  "no charge" GreenSock license), Lenis (MIT), Motion (MIT), anime.js (MIT), lottie-web (MIT), three.js
+  (MIT), postprocessing (Zlib).
+- Not used: **mcp-for-blender** (GPL-3.0; the user chose "not now").

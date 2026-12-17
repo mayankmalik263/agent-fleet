@@ -360,6 +360,8 @@ class BuildPipeline:
             web_access=web,
             coding_build=True,
             plugin_dir=self.setup.plugin if job.skills else None,
+            # The agent reads its skills' reference files (for example website-craft/references) there.
+            add_dirs=[self.setup.plugin] if job.skills and self.setup.plugin else [],
             tools=job.tools,
             paused_seconds=lambda: self.runner._paused.get(self.run_id, 0.0),
         )

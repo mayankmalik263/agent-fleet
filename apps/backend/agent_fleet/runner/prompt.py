@@ -6,6 +6,7 @@ from ..core.enums import PermissionPolicy
 from ..models import Run
 from .agent_defs import AgentDefinition
 from .coding_rules import CODING_RULES, QUICK_CHECK
+from .website import is_website_task, website_rules
 
 POLICY_TEXT = {
     PermissionPolicy.READ_ONLY: "read-only: you and your subagents may read and search files in the working "
@@ -164,6 +165,11 @@ def build_planning_prompt(
 ) -> str:
     folder = run.workspace_path or "the run's own new folder (empty: the user wants something new)"
     files = f"PROJECT FILES (listed by Agent Fleet; do not list them again)\n{listing}\n\n" if listing else ""
+    website = (
+        website_rules([name for name, _ in skills], run.web_access)
+        if is_website_task(run.title, run.task_description)
+        else ""
+    )
     return f"""You are the orchestrator of an Agent Fleet CODING run (run_id {run.id}). This is the PLANNING PHASE.
 
 - project folder (your working directory): {folder}
@@ -208,7 +214,7 @@ YOUR JOB (short and exact: this plan is your only turn)
 If the task needs no code changes (for example a question about the project), answer it with
 complete_run(run_id, final_summary) instead.
 Do not put secrets or hidden reasoning in tool arguments.
-
+{website}
 {files}{conversation_text(earlier or [])}TASK TITLE: {run.title}
 
 TASK:

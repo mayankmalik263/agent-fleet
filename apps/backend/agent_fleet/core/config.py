@@ -12,6 +12,8 @@ from .enums import PermissionPolicy
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BACKEND_ROOT = REPO_ROOT / "apps" / "backend"
 DATA_DIR = REPO_ROOT / "data"
+# Agent Fleet's own skills (for example the website design pack). Always allowed in coding runs.
+BUILTIN_SKILLS_DIR = REPO_ROOT / "skills"
 
 
 def _split(value: str) -> list[str]:
@@ -88,12 +90,20 @@ class Settings(BaseSettings):
         return [self.data_dir / "workspaces", *roots]
 
     @property
+    def builtin_skill_names(self) -> list[str]:
+        if not BUILTIN_SKILLS_DIR.is_dir():
+            return []
+        return sorted(p.name for p in BUILTIN_SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file())
+
+    @property
     def allowed_skill_names(self) -> list[str]:
-        return _split(self.allowed_skills)
+        """Agent Fleet's own skills first, then the user's list (AGENT_FLEET_ALLOWED_SKILLS)."""
+        builtin = self.builtin_skill_names
+        return builtin + [name for name in _split(self.allowed_skills) if name not in builtin]
 
     @property
     def skill_search_dirs(self) -> list[Path]:
-        return [Path(p).expanduser() for p in _split(self.skill_dirs)]
+        return [BUILTIN_SKILLS_DIR, *(Path(p).expanduser() for p in _split(self.skill_dirs))]
 
     @property
     def edit_bash_patterns(self) -> list[str]:

@@ -611,7 +611,10 @@ def test_skills_plugin_copies_only_allowed_skills(db_url, monkeypatch, tmp_path)
     monkeypatch.setenv("AGENT_FLEET_ALLOWED_SKILLS", "demo,missing")
     get_settings.cache_clear()
     try:
-        assert [(s.name, s.description) for s in skills.available_skills()] == [("demo", "The demo skill.")]
+        found = [(s.name, s.description) for s in skills.available_skills()]
+        # Agent Fleet's own skills (skills/ in the repository) come first and are always allowed.
+        assert [name for name, _ in found] == ["website-craft", "demo"]
+        assert found[1] == ("demo", "The demo skill.")
         assert skills.find_skill("../secret") is None
         run_dir = tmp_path / "run"
         plugin, problems = skills.build_plugin(run_dir, ["demo", "secret"])
