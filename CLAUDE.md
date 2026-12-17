@@ -98,8 +98,8 @@ When the user asks you to run or record an orchestration:
     reset days and prefers Claude's own Settings > Usage for those). The backend still stores them.
   - Migrations on SQLite run with `PRAGMA foreign_keys=OFF` (set in `migrations/env.py`): a batch table
     rebuild with checks on cascade-deletes child rows. `foreign_key_check` runs before commit.
-  - Dashboard: Simple view (default, saved in localStorage) shows only Panel D and the usage card; Detailed shows
-    everything. Header: "Runs use: Claude Pro · <email>" from `claude auth status`. Panel B has "Story" and
+  - Dashboard: Simple view (default, saved in localStorage) shows run steps, a calm formation graph, a plain
+    story and the answer; Detailed adds the agent side panel, tokens, timeline and tasks. Header: "Runs use: Claude Pro · <email>" from `claude auth status`. Panel B has "Story" and
     "Lanes"; Panel D "Final Answer" is a chat (earlier turns, request, answer, files, follow-up box, folded
     agents' work). New Run: starting points, workspace edit and web access on, usage limit off.
   - Audience: people with their own Claude Pro/Max subscription and no API key; each person runs it locally.
@@ -109,8 +109,8 @@ When the user asks you to run or record an orchestration:
     8 allowed skills and `SKILL_MAX_MB=64` because `design-taste-frontend` is 39 MB). Flow: New Run "Coding mode"
     -> phase `planning` (read-only session; the orchestrator calls `define_agent` per agent with a brief of
     1,200+ chars and required sections, then `propose_plan`) -> phase `plan_review` (run `awaiting_approval`,
-    lease cleared; Panel D "Approve and start building" / "Ask for changes") -> phase `build` (resumes the same
-    session with `--resume`, a new agents.json with the planned agents, skills copied into
+    lease cleared; Panel D "Approve and start building" / "Ask for changes") -> phase `build` (since lean swarm
+    part 2: `runner/pipeline.py` runs one session per planned agent; skills copied into
     `data/runs/<id>/plugin` via `--plugin-dir`, Git branch `agent-fleet/<id8>`). Key files:
     `services/workspace_paths.py` (`check_folder`), `runner/commands.py` (allow/ask/deny rules for every Bash
     command), `services/approvals.py`, `services/plans.py`, `services/skills.py`, `mcp/server.py`
@@ -140,8 +140,8 @@ When the user asks you to run or record an orchestration:
     (`CODING_RULES`, `TEST_RULES`, `REVIEW_RULES`, `QUICK_CHECK`). Agent files opt in with
     `rules: coding|testing|review` (added in `agent_defs.load_definitions`; interactive Claude Code does not
     get them). `CUSTOM_BASE_PROMPT` and the quick prompt include `CODING_RULES`. New codingOnly role
-    `code-reviewer` (Sonnet; Read, Grep, Glob, Bash): the build prompt ALWAYS runs it last; Must fix goes back
-    to the coder once. `propose_plan` takes `assumptions` and up to 3 `questions` (stored in `plan_json`,
+    `code-reviewer` (Sonnet; Read, Grep, Glob, Bash): the pipeline runs it last when the plan has
+    `review: true`; "Verdict: fix" starts one fix round. `propose_plan` takes `assumptions` and up to 3 `questions` (stored in `plan_json`,
     shown in PlanReview). User choices: reviewer for planned runs only, "ask in the plan review", ponytail
     level "full".
   - Quality test project: `D:\Projects\af-quality-seed` (shop cart, bug + discount feature), copies
@@ -151,8 +151,35 @@ When the user asks you to run or record an orchestration:
   - Approvals banner: long commands show an outline (here-document text folded to "[N lines of text]",
     `outlineCommand`), Allow/Deny sit above the command, "Show the full command" opens all of it, and the
     banner is at most 60% of the screen high.
-- **Checks:** backend ruff + format clean, mypy, 199 pytest tests (198 pass, 1 opt-in real test skipped); web lint,
-  typecheck, 83 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
+  - **Lean swarm** (`docs/plans/2026-12-17-lean-swarm.md`, the user's answers in its section 2): target about
+    20x fewer tokens for a website run (100k-150k, was 2.5M in run `67286d03`), bold animated websites.
+    Part 1 built: `features/runs/ActiveRunBar.tsx` (top bar on every page: active runs, tokens against the
+    budget, Stop with one confirm -> `POST /runs/{id}/cancel`); `runs.token_budget` (required in New Run:
+    50k / 100k / 200k / 500k / own number) and `runs.tokens_used` (migration 0006, backfilled), kept up to
+    date by `event_mapper._token_total`, which stops the run at the budget like the usage limit; prompts get a
+    budget line (`prompt.budget_text`). The budget is checked after each Claude message, so a run can pass it
+    by one message. Output counts per message now keep the highest value seen (they were the early value,
+    for example 214 instead of 26k).
+    Part 2 built: **code runs the plan.** The planned build no longer resumes the Opus session.
+    `propose_plan` takes `stages` (build order; agents of one stage run in parallel) and `review`.
+    `runner/pipeline.py` starts one short `claude -p` session per agent (own model, tools without `Agent`,
+    skills, MCP profile `agent` = approval tool only), passes the earlier agents' short reports in the prompt
+    (`prompt.build_agent_prompt`), stops all sessions on Stop / budget / a failed agent, runs an optional
+    code-reviewer with one fix round, and writes the final answer itself (nothing is committed). The planner
+    gets the project file list (`pipeline.project_listing`). Quick runs are unchanged.
+    Part 4 built: **website design pack** `skills/website-craft/` (Agent Fleet's own skill folder `skills/`,
+    `core/config.py` `BUILTIN_SKILLS_DIR`: always allowed, searched first). SKILL.md (art direction, motion
+    system, checks), `references/motion.md` + `three.md` (recipes tested in a Vite build in headless
+    Chromium), `references/gsap/` (official GSAP skills, MIT), `effects/` (84 motion-anything effects,
+    Apache-2.0; nested SKILL.md renamed HOW.md; INDEX.md generated). `runner/website.py`: for a website task
+    the planning prompt gets WEBSITE RULES (Opus writes tokens, sections, motion table, effects, photos into
+    the brief; builders get only website-craft) and a short effects list. Pipeline agents get `--add-dir` for
+    the plugin. Not yet seen in a real website run (the user stopped the test run before it started).
+    Parts 3 and 5 are planned: `fleet-web` research tool, QA by script.
+  - **Version 1.0.0** (2026-12-17): all work merged into `master`, tag `v1.0.0`. v0.x = the first versions
+    (watch the team); v1 = coding agents. The README describes both (section "Versions").
+- **Checks (2026-12-16):** backend ruff + format clean, mypy, all pytest tests pass (1 opt-in real test skipped;
+  includes `tests/test_file_change.py`); web lint, typecheck, 93 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
   production build. Real Claude Code runs:
   three on 2026-11-24/25, the web-research retry `ef58a8db` on 2026-11-25, and on 2026-12-01 a one-prompt Haiku
   check that called `mcp__scrapling__make_request` (example.com worked, 127.0.0.1 was blocked), and the real
@@ -161,6 +188,81 @@ When the user asks you to run or record an orchestration:
   agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2026-12-17 — Version 1.0.0. Committed all work on `feat/token-diet` as separate commits (brand, formation
+  dashboard, Stop + budget, plan pipeline, website pack, README), merged `feat/token-diet` (which contains
+  `feat/local-coding-mode`) into `master` and tagged `v1.0.0`. Not pushed. New README for v1 with fresh
+  screenshots in `docs/images/v1/` (account email replaced by you@example.com before the screenshot).
+
+- 2026-12-17 — Lean swarm part 4: website design pack `skills/website-craft/` (user request: use taste-skill,
+  GSAP, anime.js, Motion, motion-anything, Lottie, three.js, postprocessing; Blender "not now"; user chose
+  "copy the effects", "new pack only"). Files: `skills/`, `core/config.py`, `runner/website.py`,
+  `runner/prompt.py`, `runner/pipeline.py` (`add_dirs`), `tests/test_website_pack.py` (7), `docs/THIRD_PARTY.md`.
+  Checks: ruff, mypy, all backend tests. The user stopped the real website test before it started
+  (`D:\Projects\af-website-test` exists with one seed commit, unused).
+
+- 2026-12-17 — Lean swarm part 2: code runs the plan (no Opus session waits during the build). New
+  `runner/pipeline.py`; changed `services/plans.py` (stages, review, `plan_stages`, `writes_files`),
+  `mcp/server.py` (`propose_plan` stages/review, profile `agent`), `runner/prompt.py` (planning prompt with
+  file list and stages, `build_agent_prompt`; `build_build_prompt` removed), `runner/worker.py` (`mcp_config`
+  helper, dispatch to the pipeline), `runner/policy.py` + `providers/` (per-agent `tools`),
+  `runner/event_mapper.py` (`agent_session`, `add_usage`, exact counts from the final result),
+  `schemas/models.py`; dashboard `PlanReview.tsx` "Build order". Tests: pipeline flow, fix round, failed
+  agent, stage checks, tools, usage sum, file list (fake CLI acts as one agent per session); all backend
+  tests, ruff, mypy; web lint, typecheck, 102 tests, build, 4 browser tests. Real run `e64fabae`: 88.5k
+  tokens, $0.25, 11 tests pass (a planned run before used 241k).
+
+- 2026-12-17 — Lean swarm part 1, after run `67286d03` used 2.5M tokens (Opus orchestrator 1.12M in 43 turns
+  with 20 own file reads; a 53 KB DESIGN.md; QA that edited code) and the dashboard had no Stop button.
+  Plan with the user's answers: `docs/plans/2026-12-17-lean-swarm.md`. Built: Stop bar (`ActiveRunBar.tsx`
+  in `app/layout.tsx`, `.af-btn-stop`), token budget + live total (`models/run.py`, migration 0006,
+  `schemas/models.py`, `services/runs.py`, `api/routes_runs.py`, `runner/event_mapper.py`, `runner/prompt.py`),
+  New Run budget field, "Retry without the limit or budget", correct output counts. Tests:
+  `tests/test_token_budget.py` + fake CLI scenario `token_budget`; web `tests/activeRunBar.test.tsx`, budget
+  tests in `newRunModal.test.tsx`; all backend tests, ruff, mypy; web lint, typecheck, 101 tests, build, 4
+  browser tests. Local DB migrated 0005 -> 0006 with equal row counts (backup in
+  `D:\Orchestrator\af-recovery\before-0006`). Live: Haiku run `72f63bb4` stopped from the top bar (no Claude
+  process left); Haiku run `8813c316` with a 5k budget finished in its one message (11k tokens).
+
+- 2026-12-17 — Dashboard graph stays readable: wide teams wrap into rows that fit the panel width, the graph
+  waits for the width before it draws, and "Follow live" re-fits again (React Flow 13's
+  `useNodesInitialized` never turned true). Files: `apps/web/lib/layout.ts`, `lib/graph.ts`,
+  `features/network/AgentNetworkPanel.tsx`, `tests/setup.ts`, `tests/lib.test.ts`. Details in `apps/web/CLAUDE.md`.
+
+- 2026-12-17 — Fix: on the new dashboard the approvals banner shrank to a thin strip, so the user could not
+  find Allow/Deny for a waiting command (run `67286d03`). `apps/web/features/approvals/ApprovalsBanner.tsx`
+  (`shrink-0`), `lib/formation.ts` (agent-less approvals mark the agent by name or the orchestrator), tests.
+
+- 2026-12-16 — Built the round 3 design (live formation graph) into the dashboard; the user asked
+  "Build it in the app". Backend: `runner/event_mapper.py` adds `file_change` to `tool.started` for Edit,
+  MultiEdit and Write (path, added, removed, new_file, up to 8 redacted preview lines; never the whole file),
+  tests `tests/test_file_change.py`. Dashboard: brand tokens dark + light with a theme switch, Plex + JetBrains
+  Mono, Formation logo in the sidebar, formation graph with spawn motion, beam ring, line pulses, planned
+  ghosts and final answer node, side panel with the agent's live steps and file diffs, run steps strip, token
+  strip, plain story in the Simple view. Details in `apps/web/CLAUDE.md`. Checks: backend ruff, mypy, all
+  pytest; web lint, typecheck, 93 tests, build, 4 browser tests; seen in the browser pane. Not committed.
+
+- 2026-12-16 — Design round 3 (no app code changed): the user rejected round 2. It only linted the old
+  layouts and dropped the live view of the orchestrator spawning agents. The user answered design
+  questions: live node graph, live action stream + files changing, technical and minimal, rich motion, Simple
+  and Detailed views, dark and light, approvals / plan review / tokens and files beside the graph.
+  New canvas boards (same URL): live run dark and light (an 18 s CSS loop: plan ghosts, agents fly out of the
+  orchestrator, lines draw, pulses carry briefs, approval bar, final answer), storyboard with motion rules,
+  plan review, Simple view, graph states. Generator and board copies: `docs/design/formation/` (`python gen.py`).
+  Checks: Playwright frames at 1440 and 390 and with reduced motion; Hallmark sloplint 0 FAIL, 0 REFLEX.
+  Magic UI MCP installed for Claude (`npx @magicuidesign/cli install claude`); it loads after a restart.
+
+- 2026-12-16 — Design round 2: the user chose logo B Formation. New brand files: `docs/brand/` (marks in
+  black, white and lime, a heavier small cut, app icon, README with rules) and `apps/web/app/` `icon.svg`
+  (drawn on a 16 px grid, because the vector mark blurs at 16 px), `favicon.ico` (16/32/48), `apple-icon.png`.
+  The canvas now shows the logo kit, the three UI directions reworked with the Hallmark, Impeccable and
+  UI UX Pro Max rules (tokens, focus and hover states, IBM Plex Sans + JetBrains Mono, no caps labels or
+  dots, top bar, lime only for actions), and a loading/empty/error states board. Hallmark sloplint: 0 FAIL.
+
+- 2026-12-16 — Design round 1 (no code changed): logo concepts A Lanes (recommended), B Formation, C Shared
+  line, and UI directions A Flight deck, B Thread, C Board, on the private canvas
+  https://claude.ai/artifact/A7gnuLNPU7UA3NtMWC6Ghp. Process from the logo-design skill
+  (kaankiziltug/logo-design-skill, MIT; its scripts were not run). Waits for the user's pick.
 
 - 2026-12-16 — Approvals banner folds long commands (the user could not find Allow/Deny under a 100-line
   here-document). `apps/web/features/approvals/ApprovalsBanner.tsx`, 2 tests. Old-prompt baseline
@@ -280,11 +382,26 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- Token diet: branch `feat/token-diet` (from `feat/local-coding-mode`) is committed, not merged or pushed.
-  Next saving: a planned run's Opus orchestrator still uses about 110k tokens, because the build resumes the
-  whole planning session. Option: start the build as a new, short session with only the plan and the briefs.
-- Opus still costs most in planned runs (175k tokens on the shop task). Idea: start the build as a new short
-  session instead of resuming the planning session.
+- Lean swarm parts 3 and 5 (`docs/plans/2026-12-17-lean-swarm.md`): `fleet-web` (Scrapling + Agent Reach +
+  cache) and QA by script with at most one fix round. Not started. Part 4 (website pack) is built but not
+  yet tried in a real website run. The local `.env` still lists 8 other skills in
+  `AGENT_FLEET_ALLOWED_SKILLS`; the planner is told to give website builders only website-craft.
+- `master` and tag `v1.0.0` are local only: push them when the user asks (`git push origin master --tags`).
+- Pipeline (part 2): a failed agent fails the run; Opus is not asked for a new brief yet. Not yet seen in a
+  real run: parallel agents in one stage, the code-reviewer fix round, skills in a pipeline session, a
+  command approval during the pipeline. Builds are no longer committed by the agents; the user commits.
+- `D:\Projects\af-pipeline-test` holds the uncommitted work of run `e64fabae` on `agent-fleet/e64fabae`.
+- `tests/test_runner.py::test_e2e_fake_claude_through_real_mcp_server` failed once in a full run and passed
+  3 times alone: when `complete_run` lands before the stream's tool results, `_late_task_result` closes the
+  task without a `task.completed` event (timing race, older than part 2).
+- The token budget is checked after each Claude message; one long message can pass it.
+
+- Design: the round 3 formation UI is built into the dashboard (committed in v1.0.0). Still to see: the spawn
+  motion during a real live run. Brand: draw the wordmark as outlines, trademark search. The old header
+  breadcrumb and stat cards are not restyled yet.
+
+- Token diet: branch `feat/token-diet` (from `feat/local-coding-mode`) is merged into `master` (v1.0.0).
+  The Opus build session is gone since lean swarm part 2 (Opus now only plans: 65k tokens in run `e64fabae`).
 - Test projects `D:\Projects\af-coding-test3` (quick run) and `af-coding-test4` (planned run) hold
   uncommitted agent work on their run branches.
 - Local coding mode: real run `3d1bceb5` completed end to end. Not yet seen in a real run: a command that the
@@ -293,8 +410,8 @@ When the user asks you to run or record an orchestration:
   `D:\Projects\af-coding-test` and `af-coding-test2` hold uncommitted agent work on their run branches.
 - Coding mode runs project tests and builds with the user's rights; a malicious project can do harm.
 - The approvals banner showed "Denied in 61 min" for a 60-minute limit (browser and server clocks differ).
-- Branch `feat/local-coding-mode` is not merged or pushed. Merge only when the user asks.
-- The runner is stopped. Start everything with `pnpm dev` before the next run.
+- Branches `feat/local-coding-mode` and `feat/token-diet` are merged into `master` (local, not pushed).
+- Agent Fleet runs with `pnpm dev` in a terminal tab of the desktop app (restarted 2026-12-17); stop it with Ctrl-C.
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.
 - The stealth-browser retry rule is in the prompts but not yet seen in a real run (no blocked page since).

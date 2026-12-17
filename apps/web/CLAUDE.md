@@ -2,9 +2,16 @@
 
 ## Current state
 
-- **What it is:** the dark monitoring console for Agent Fleet (package `@agent-fleet/web`).
+- **What it is:** the monitoring console for Agent Fleet (package `@agent-fleet/web`), dark by default with a
+  light theme (sidebar switch, `hooks/useTheme.ts`, localStorage `agent-fleet.theme`, set before paint by
+  `THEME_SCRIPT` in `app/layout.tsx`). Brand: logo B Formation (`components/brand/FormationMark.tsx`), IBM Plex
+  Sans + JetBrains Mono (`next/font`), lime accent; tokens in `styles/globals.css` (`:root` dark,
+  `[data-theme="light"]`). The centre of the dashboard is the live formation graph: the orchestrator at the top,
+  agents fly out of it when they start, lines draw, pulses run while agents work (`lib/formation.ts`,
+  `lib/graph.ts`, `features/network/`, `features/formation/`).
   Home page `/` is the "Multi-Agent Fleet" dashboard with a Simple / Detailed switch (`hooks/useViewMode.ts`,
-  Simple is the default: only Panel D and the usage card). Detailed: Agent Network (React Flow), Cross-Agent
+  Simple is the default: run steps, "Agents at work" graph, "What is happening" story, answer). Detailed: run
+  steps, Agent Network (formation) + agent side panel (Activity / Files), tokens strip, Cross-Agent
   Collaboration (Story / Lanes), Teamwork Tasks (Retry task). Final Answer (Panel D, `features/report/`):
   earlier turns, request bubble, Markdown answer, run files (`RunFiles.tsx`), follow-up box
   (`Conversation.tsx`), folded agents' work; Retry run / with web access / without the limit. Header: Claude
@@ -29,7 +36,8 @@
   - `hooks/` React Query hooks, SSE hook (`useRunStream`), live run (`useLiveRun`), selection, dialog focus.
   - `lib/` types (mirror backend schemas), API client + `ApiError`, SSE client, event merge and
     categories, live-state overlay, tree layout, timeline geometry, graph builder, formatters.
-  - `styles/globals.css` palette tokens (`--af-*`) and Tailwind theme. `tests/` Vitest suites.
+  - `styles/globals.css` palette tokens (`--af-*`, dark and light), Tailwind theme, formation motion
+    (`af-spawn`, `af-beamring`, `af-edge-draw`, `af-edge-pulse`, reduced-motion fallback). `tests/` Vitest suites.
 - **Decisions:**
   - The snapshot is the source of truth. Events newer than `snapshot.run.event_count` update it in
     memory (`lib/liveState.ts`); a debounced refetch (400 ms, max wait 2.5 s) refreshes the snapshot.
@@ -41,6 +49,54 @@
   - Our CSS loads before React Flow CSS so the `@layer` order puts `xyflow` above Tailwind base.
 
 ## Change log
+
+- 2026-12-17 — Committed all dashboard work and merged it into `master` (version 1.0.0). README screenshots of
+  the new dashboard in `docs/images/v1/` (dark, light, Simple). No dashboard code changed.
+
+- 2026-12-17 — Plan review shows the "Build order" (lean swarm part 2): each stage as a numbered line, "(at the
+  same time)" for parallel agents, and the code-reviewer line when `review` is on. `PlanRead.stages`,
+  `review` in `lib/types.ts`; `BuildOrder` in `features/report/PlanReview.tsx`; 1 test in
+  `tests/localCoding.test.tsx`. Checks: lint, typecheck, 102 tests, build, 4 browser tests.
+
+- 2026-12-17 — Stop button and token budget (lean swarm part 1). `features/runs/ActiveRunBar.tsx` in
+  `app/layout.tsx` above the approvals banner: each active run (polls every 3 s) with its tokens against the
+  budget (meter) and Stop -> confirm "Stop this run? All agents stop now. Files already written stay." ->
+  `api.cancelRun`. `.af-btn-stop` (red) in `globals.css`. New Run: required "Token budget" (50k / 100k /
+  200k / 500k or "Other", `parseBudget` reads 150k / 1.5m). `RunRead.token_budget`, `tokens_used`; Panel D
+  "Retry without the limit or budget". Tests: `tests/activeRunBar.test.tsx` (3), 2 budget tests, updated
+  New Run, coding and report tests, e2e picks a budget. Checks: lint, typecheck, 101 tests, build, 4 browser
+  tests; Stop clicked live on run `72f63bb4`.
+
+- 2026-12-17 — Graph size: a wide team (5 agents in one row) was zoomed to about 0.4 and unreadable.
+  `lib/layout.ts` takes `maxPerRow` / `rowGap`: leaf children of one parent wrap into rows. `lib/graph.ts`
+  `cardsPerRow(panelWidth, simple)` picks the row size for a readable zoom (0.7, at least 2).
+  `AgentNetworkPanel.tsx` measures its width (callback ref + ResizeObserver) and draws the graph only once the
+  width is known (no slide on load). Found and fixed: `useNodesInitialized` stays false in React Flow 13 here,
+  so "Follow live" never re-fit; the fit now runs on each change and once more after 600 ms. Test setup:
+  the ResizeObserver mock reports 800 x 600. Tests: 3 new layout tests (96 pass), build, 4 browser tests.
+  Seen on run `67286d03`: zoom 0.92 (Simple) and 1.0 (Detailed), all cards in view, live beam and pulses.
+
+- 2026-12-17 — Fix: the approvals banner shrank to about 17 px on the tall new dashboard (a flex column
+  shrinks children that scroll), so the user saw no Allow/Deny. `ApprovalsBanner.tsx` now has `shrink-0`;
+  the Playwright test checks that the banner is not clipped and Allow is in view. `waitingAgentIds` maps an
+  approval without an agent ID to the agent with that name, else the orchestrator, so the graph shows
+  "Waits for you". Checks: lint, typecheck, 93 tests, build, 4 browser tests.
+
+- 2026-12-16 — Built the round 3 design into the app. Formation graph: `lib/graph.ts` rewritten (custom node
+  types `agent` / `planned` / `final`, edge type `formation` with draw and pulse), `lib/formation.ts` (node
+  state, current action, run steps, file changes, agent steps, plain story), `features/network/AgentNode.tsx`,
+  `AgentNetworkPanel.tsx` (spawn from parent, follow live, theme colour mode), `NetworkLegend.tsx` (states).
+  New `features/formation/`: `AgentActivityPanel` (Activity / Files with diff preview), `RunStrip` (steps +
+  status), `TokenStrip` (tokens per agent + folder), `StoryPanel` (Simple view), `useFormation` (waiting
+  approvals, planned agents, final node, followed agent). Dashboard: Detailed = run strip, graph + side panel
+  (plan review there during `plan_review`), token strip, timeline + tasks, answer; Simple = run strip,
+  "Agents at work" graph + "What is happening", answer. Node click selects; "Details" opens the inspector.
+  Panel titles have no eyebrow label. Tests: `tests/formation.test.ts` (6), graph and dashboard tests updated.
+  Checks: lint, typecheck, 93 tests, build, 4 browser tests; seen in the browser pane (dark, light, phone).
+
+- 2026-12-16 — Tab and app icons from logo B Formation: `app/icon.svg` (drawn on a 16 px grid),
+  `app/favicon.ico` (16/32/48), `app/apple-icon.png` (180, square). Next.js finds them by file name; no
+  `metadata.icons` entry is needed. Source files and rules: `docs/brand/`.
 
 - 2026-12-16 — ApprovalsBanner: `outlineCommand()` folds here-document text in long commands, Allow/Deny
   come before the command, "Show the full command (N lines)" toggles the full text, the command box and the
@@ -87,6 +143,12 @@
   Agent Fleet MVP. Checks: typecheck, lint, 49 Vitest tests and `next build` pass.
 
 ## Open items
+
+- The beam ring and pulses were seen in a real live run (2026-12-17); the spawn flight itself not yet.
+- Wrapped rows: lines to the second row pass behind the first-row cards. Children that lead their own team
+  never wrap, so a wide team of sub-leads can still be small.
+- The Next.js dev badge covers the theme switch at the bottom of the sidebar in `pnpm dev` (not in builds).
+- Runs from before 2026-12-16 have no `file_change` payload: the Files tab shows paths without line counts.
 
 - `next dev` writes `AGENTS.md` here (Next.js agent rules); set `agentRules: false` in `next.config.ts` to stop it.
 - ESLint 10 gives peer warnings for `eslint-plugin-import`, `-react`, `-jsx-a11y` (documented by Next.js).

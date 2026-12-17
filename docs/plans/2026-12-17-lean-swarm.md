@@ -125,7 +125,7 @@ mostly cached prompt), about $0.25. A similar planned run before part 2 (`5a8d4e
   short note per site for the art director.
 - Keeps the public-URL guard of the Scrapling wrapper.
 
-## 6. Part 4: design pack for websites (planned)
+## 6. Part 4: design pack for websites (built 2026-12-17: `skills/website-craft`, see CLAUDE.md)
 
 - Replace the 6 preloaded skills with one short "website craft" pack (about 3-4k tokens) written for bold,
   animated sites: art direction, type scale, colour, layout, GSAP + ScrollTrigger recipes, hover and press
