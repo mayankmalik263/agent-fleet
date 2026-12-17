@@ -193,7 +193,7 @@ describe("Final Answer (Panel D)", () => {
       error_message: "Stopped at your usage limit: this run used about 12% of your 5-hour Claude limit (limit: 10%).",
     });
     renderWithClient(<ReportPanel run={run} tasks={[]} agents={agents} runEnded />);
-    await user.click(screen.getByRole("button", { name: "Retry without the limit" }));
+    await user.click(screen.getByRole("button", { name: "Retry without the limit or budget" }));
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/retry"));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ remove_usage_limit: true });
   });

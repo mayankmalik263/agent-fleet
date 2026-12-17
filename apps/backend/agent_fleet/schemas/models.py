@@ -75,6 +75,12 @@ class RunCreate(BaseModel):
         le=100,
         description="Stop the run at this percent of the 5-hour Claude limit. None: no limit",
     )
+    token_budget: int | None = Field(
+        default=None,
+        ge=1_000,
+        le=100_000_000,
+        description="Stop the run when its agents used this many tokens (input incl. cache + output). None: no budget",
+    )
     confirm_workspace_edit: bool = Field(
         default=False, description="Needed for workspace_edit only when workspace_path names your own folder"
     )
@@ -109,7 +115,9 @@ class RunContinue(BaseModel):
 class RunRetry(BaseModel):
     task_id: str | None = Field(default=None, description="Retry only this task. Omit to retry the whole run.")
     web_access: bool | None = Field(default=None, description="Default: the value of the original run")
-    remove_usage_limit: bool = Field(default=False, description="Retry without the original run's usage limit")
+    remove_usage_limit: bool = Field(
+        default=False, description="Retry without the original run's usage limit and token budget"
+    )
 
 
 class RunRead(ORM):
@@ -130,6 +138,8 @@ class RunRead(ORM):
     retry_of_run_id: str | None
     continued_from_run_id: str | None = None
     usage_limit_pct: int | None = None
+    token_budget: int | None = None
+    tokens_used: int = 0
     coding_mode: bool = False
     phase: str | None = None
     quick_run: bool = Field(default=False, description="Coding run without a planning step (one agent)")
@@ -279,6 +289,9 @@ class PlanRead(BaseModel):
     revisions: list[dict[str, Any]]
     assumptions: list[str] = []
     questions: list[str] = []
+    # The build order: stages run one after another, the agents of one stage at the same time.
+    stages: list[list[str]] = []
+    review: bool = True
     agents: list[AgentSpecRead]
     git_branch: str | None
 

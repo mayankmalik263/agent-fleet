@@ -44,6 +44,10 @@ class Run(Base):
     continued_from_run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     # Optional: stop the run when it used this percent of the 5-hour Claude plan limit (migration 0004).
     usage_limit_pct: Mapped[int | None] = mapped_column(Integer)
+    # Optional token budget (migration 0006): the run stops when tokens_used reaches it.
+    token_budget: Mapped[int | None] = mapped_column(Integer)
+    # Tokens used by all agents of the run (input incl. cache + output), kept up to date by the runner.
+    tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     # Local coding mode (migration 0005, plain ADD COLUMN). A coding run plans first, waits for the user's
     # approval of the plan, then builds. phase: planning, plan_review, build (NULL for other runs).
     coding_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

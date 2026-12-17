@@ -6,6 +6,7 @@ import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
 import { Suspense, type ReactNode } from "react";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { ApprovalsBanner } from "@/features/approvals/ApprovalsBanner";
+import { ActiveRunBar } from "@/features/runs/ActiveRunBar";
 import { THEME_SCRIPT } from "@/hooks/useTheme";
 import { Providers } from "./providers";
 
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Sidebar />
             </Suspense>
             <main id="main" className="flex min-w-0 flex-1 flex-col md:overflow-y-auto">
+              <ActiveRunBar />
               <ApprovalsBanner />
               {children}
             </main>

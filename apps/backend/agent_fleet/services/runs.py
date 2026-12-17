@@ -92,6 +92,7 @@ class NewRun:
     retry_of_run_id: str | None = None
     continued_from_run_id: str | None = None
     usage_limit_pct: int | None = None
+    token_budget: int | None = None
 
 
 class RunService:
@@ -134,6 +135,8 @@ class RunService:
             raise ValidationFailedError("max_concurrent_agents must be between 1 and 20")
         if data.usage_limit_pct is not None and not 1 <= data.usage_limit_pct <= 100:
             raise ValidationFailedError("usage_limit_pct must be between 1 and 100")
+        if data.token_budget is not None and not 1_000 <= data.token_budget <= 100_000_000:
+            raise ValidationFailedError("token_budget must be between 1,000 and 100,000,000 tokens")
 
         workspace_path = resolve_workspace_path(data.workspace_path, settings)
         policy = data.permission_policy or settings.default_permission_policy
@@ -173,6 +176,7 @@ class RunService:
             retry_of_run_id=data.retry_of_run_id,
             continued_from_run_id=data.continued_from_run_id,
             usage_limit_pct=data.usage_limit_pct,
+            token_budget=data.token_budget,
             session_id=_clean_text(data.session_id, "session_id", 64, required=False),
             started_at=None if runner_managed else now,
             attempt_count=0,
@@ -196,6 +200,7 @@ class RunService:
                 "retry_of_run_id": data.retry_of_run_id,
                 "continued_from_run_id": data.continued_from_run_id,
                 "usage_limit_pct": data.usage_limit_pct,
+                "token_budget": data.token_budget,
             },
         )
         if policy == PermissionPolicy.WORKSPACE_EDIT:
@@ -401,6 +406,7 @@ class RunService:
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,
                 usage_limit_pct=None if remove_usage_limit else old.usage_limit_pct,
+                token_budget=None if remove_usage_limit else old.token_budget,
                 retry_of_run_id=old.id,
             )
         )
@@ -438,6 +444,7 @@ class RunService:
                 confirm_workspace_edit=old.permission_policy == PermissionPolicy.WORKSPACE_EDIT,
                 web_access=old.web_access if web_access is None else web_access,
                 usage_limit_pct=old.usage_limit_pct,
+                token_budget=old.token_budget,
                 continued_from_run_id=old.id,
             )
         )

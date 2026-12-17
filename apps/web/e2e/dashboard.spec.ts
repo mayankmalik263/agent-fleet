@@ -44,11 +44,12 @@ test("New Run: a starting point fills the task and the usage limit is optional",
   await expect(task).toHaveValue(/^Find public datasets for lung CT scans\./);
   await expect(dialog.getByLabel(/Limit Claude usage/)).not.toBeChecked();
   await dialog.getByLabel(/Limit Claude usage/).check();
+  await dialog.getByRole("button", { name: "200k" }).click();
   await dialog.getByRole("button", { name: /Start run|Queue run/ }).click();
   await expect.poll(() => log.posts.length).toBe(1);
   expect(log.posts[0]).toMatchObject({
     path: "/api/v1/runs",
-    body: { permission_policy: "workspace_edit", web_access: true, usage_limit_pct: 10 },
+    body: { permission_policy: "workspace_edit", web_access: true, usage_limit_pct: 10, token_budget: 200_000 },
   });
 });
 
@@ -118,6 +119,9 @@ test("coding run: the approval banner and the plan review", async ({ page }) => 
   await page.goto("/");
   const banner = page.getByRole("region", { name: "Approvals" });
   await expect(banner).toContainText("git add -A");
+  // A tall dashboard must not squeeze the banner: its whole content and the Allow button stay in view.
+  await expect.poll(() => banner.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(banner.getByRole("button", { name: "Allow" })).toBeInViewport({ ratio: 1 });
   await banner.getByRole("button", { name: "Allow" }).click();
   await expect.poll(() => log.posts.map((p) => p.path)).toContain("/api/v1/approvals/ap-1/approve");
 

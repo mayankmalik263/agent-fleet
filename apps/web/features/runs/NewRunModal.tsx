@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import { Modal } from "@/components/ui/Modal";
 import { queryKeys, useAppConfig, useSystemStatus } from "@/hooks/queries";
 import { api, ApiError, errorMessage } from "@/lib/api";
+import { formatCount } from "@/lib/format";
 import type { CodingSize, FolderCheck, ModelAlias, PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
 import { FolderField } from "./FolderField";
 import { API_PROVIDER, RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
@@ -115,6 +116,9 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const [webAccess, setWebAccess] = useState(true);
   // Optional and off by default: people who need the work done can let a run use as much as it needs.
   const [usageLimit, setUsageLimit] = useState(false);
+  // The user sets a token budget for every run (no default): the run stops when its agents reach it.
+  const [tokenBudget, setTokenBudget] = useState<number | null>(null);
+  const [customBudget, setCustomBudget] = useState("");
   // After a starting point fills the task, focus it and select the [placeholder] so the user can type over it.
   const selectAfterFill = useRef<[number, number] | null>(null);
   useEffect(() => {
@@ -150,6 +154,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   if (workspacePath.trim() && folderCheck && !folderCheck.ok) missing.push("Pick a folder that Agent Fleet can access.");
   if (ownFolder && !confirmEdit) missing.push("Confirm that agents may edit files in your folder.");
   if (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 20) missing.push("Max concurrent agents must be 1 to 20.");
+  if (tokenBudget === null) missing.push("Pick a token budget.");
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -166,6 +171,7 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       confirm_workspace_edit: ownFolder && confirmEdit,
       web_access: webAccess,
       usage_limit_pct: usageLimit ? USAGE_LIMIT_PCT : null,
+      token_budget: tokenBudget,
       coding_mode: coding,
       ...(coding ? { coding_size: codingSize } : {}),
     });
@@ -360,6 +366,19 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
         </span>
       </label>
 
+      <TokenBudgetField
+        value={tokenBudget}
+        custom={customBudget}
+        onPick={(value) => {
+          setTokenBudget(value);
+          setCustomBudget("");
+        }}
+        onCustom={(text) => {
+          setCustomBudget(text);
+          setTokenBudget(parseBudget(text));
+        }}
+      />
+
       {workspaceEdit && !ownFolder ? (
         <p className="text-[11px] text-fg-3">Agents may create and edit files in the run&apos;s own new folder (for example downloaded data or code).</p>
       ) : null}
@@ -427,5 +446,75 @@ export function NewRunModal({ open, onClose, onCreated }: NewRunModalProps) {
     <Modal open={open} onClose={onClose} title="New Run" description="Queue a run for the local runner. The orchestrator plans and delegates the work." width={640}>
       {open ? <NewRunForm onClose={onClose} onCreated={onCreated} /> : null}
     </Modal>
+  );
+}
+
+const BUDGET_CHOICES = [50_000, 100_000, 200_000, 500_000];
+const MIN_BUDGET = 1_000;
+const MAX_BUDGET = 100_000_000;
+
+/** "150k", "1.5m" or "150000" as tokens; null when it is not a number in the allowed range. */
+export function parseBudget(text: string): number | null {
+  const match = /^\s*(\d+(?:[.,]\d+)?)\s*([km]?)\s*$/i.exec(text);
+  if (!match) return null;
+  const unit = match[2].toLowerCase() === "m" ? 1_000_000 : match[2].toLowerCase() === "k" ? 1_000 : 1;
+  const value = Math.round(Number(match[1].replace(",", ".")) * unit);
+  return value >= MIN_BUDGET && value <= MAX_BUDGET ? value : null;
+}
+
+function TokenBudgetField({
+  value,
+  custom,
+  onPick,
+  onCustom,
+}: {
+  value: number | null;
+  custom: string;
+  onPick: (value: number) => void;
+  onCustom: (text: string) => void;
+}) {
+  const id = useId();
+  const customBad = custom.trim() !== "" && value === null;
+  return (
+    <fieldset className="rounded-md border border-line-soft bg-panel-2/50 px-3 py-2 text-[12px]">
+      <legend className="flex items-center gap-1.5 px-1 font-medium text-fg">
+        <Gauge aria-hidden size={13} className="text-primary" /> Token budget (required)
+      </legend>
+      <p className="text-fg-2">
+        The run stops when all its agents together have used this many tokens. Tokens count everything the models read
+        and write, so a website run needs about 100k-200k.
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Token budget choices">
+        {BUDGET_CHOICES.map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            aria-pressed={value === choice && custom === ""}
+            className={`af-btn ${value === choice && custom === "" ? "af-btn-primary" : ""}`}
+            onClick={() => onPick(choice)}
+          >
+            {formatCount(choice)}
+          </button>
+        ))}
+        <label htmlFor={id} className="ml-1 text-fg-2">
+          Other
+        </label>
+        <input
+          id={id}
+          className="af-input w-28"
+          inputMode="numeric"
+          placeholder="for example 150k"
+          value={custom}
+          aria-invalid={customBad}
+          aria-describedby={customBad ? `${id}-error` : undefined}
+          onChange={(e) => onCustom(e.target.value)}
+        />
+      </div>
+      {customBad ? (
+        <p id={`${id}-error`} className="mt-1 text-red">
+          Enter 1k to 100m tokens, for example 150k.
+        </p>
+      ) : null}
+    </fieldset>
   );
 }

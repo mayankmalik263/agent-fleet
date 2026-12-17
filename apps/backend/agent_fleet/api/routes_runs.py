@@ -50,6 +50,7 @@ def create_run(body: RunCreate, db: WriteDB, workspace_id: WorkspaceId) -> Run:
             confirm_workspace_edit=body.confirm_workspace_edit,
             web_access=body.web_access,
             usage_limit_pct=body.usage_limit_pct,
+            token_budget=body.token_budget,
         )
     )
     db.commit()
