@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 interface PanelProps {
   title: string;
+  /** Kept for callers; not shown (no eyebrow labels over headings). */
   label?: string;
   actions?: ReactNode;
   children: ReactNode;
@@ -11,13 +12,12 @@ interface PanelProps {
 }
 
 /** A dashboard panel with a compact header. */
-export function Panel({ title, label, actions, children, className = "", bodyClassName = "", id }: PanelProps) {
+export function Panel({ title, actions, children, className = "", bodyClassName = "", id }: PanelProps) {
   const headingId = id ? `${id}-title` : undefined;
   return (
     <section id={id} aria-labelledby={headingId} className={`af-panel flex min-h-0 min-w-0 flex-col ${className}`}>
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2">
         <div className="min-w-0">
-          {label ? <div className="af-label">{label}</div> : null}
           <h2 id={headingId} className="truncate text-[13px] font-semibold text-fg">
             {title}
           </h2>

@@ -24,7 +24,12 @@ _RUN_TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     RunStatus.RUNNING: frozenset(
         {RunStatus.AWAITING_APPROVAL, RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
     ),
-    RunStatus.AWAITING_APPROVAL: frozenset({RunStatus.RUNNING, RunStatus.FAILED, RunStatus.CANCELLED}),
+    # AWAITING_APPROVAL -> QUEUED: a coding run's plan was approved (build phase) or needs changes (planning).
+    # AWAITING_APPROVAL -> COMPLETED: the orchestrator finished while a command still waited for the user
+    # (seen in run 9dc75965); completing closes the open approvals.
+    RunStatus.AWAITING_APPROVAL: frozenset(
+        {RunStatus.QUEUED, RunStatus.RUNNING, RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED}
+    ),
 }
 
 

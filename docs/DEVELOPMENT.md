@@ -240,7 +240,7 @@ Test files:
 | `tests/test_units.py` | NDJSON parser, redaction, state machine, hook relay, Graphify guards |
 | `tests/test_services.py` | Run, agent, task, message and event services; validation; workspace isolation |
 | `tests/test_api.py` | REST routes, error envelope, pagination, SSE replay, hooks, request log |
-| `tests/test_mcp.py` | All 13 tools, errors, run binding, workspace scope, real stdio server |
+| `tests/test_mcp.py` | All 17 tools, errors, run binding, workspace scope, real stdio server |
 | `tests/test_runner.py` | Runner with the fake Claude Code, queue, leases, recovery, CLI arguments, detection |
 | `tests/test_review_fixes.py` | Regression tests for the review fixes (12 tests): process kill on runner shutdown, long stderr lines, unusual result text, Host header check, recovery with a live runner, task status filter, result on a cancelled task, hook root agent, no `permissionMode`, redaction patterns, SSE end timing |
 

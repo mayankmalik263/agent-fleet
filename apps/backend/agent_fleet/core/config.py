@@ -12,6 +12,8 @@ from .enums import PermissionPolicy
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BACKEND_ROOT = REPO_ROOT / "apps" / "backend"
 DATA_DIR = REPO_ROOT / "data"
+# Agent Fleet's own skills (for example the website design pack). Always allowed in coding runs.
+BUILTIN_SKILLS_DIR = REPO_ROOT / "skills"
 
 
 def _split(value: str) -> list[str]:
@@ -39,9 +41,10 @@ class Settings(BaseSettings):
     runner_poll_seconds: float = 2.0
     runner_lease_seconds: int = 90
     runner_max_concurrent_runs: int = Field(default=1, ge=1, le=8)
-    run_timeout_seconds: int = Field(default=1800, ge=30)
+    # Local coding runs can take hours. Time spent waiting for the user's approval does not count.
+    run_timeout_seconds: int = Field(default=10_800, ge=30)
     run_max_attempts: int = Field(default=2, ge=1, le=5)
-    max_concurrent_agents: int = Field(default=4, ge=1, le=20)
+    max_concurrent_agents: int = Field(default=6, ge=1, le=20)
 
     # Claude Code runtime
     claude_path: str | None = None
@@ -58,6 +61,22 @@ class Settings(BaseSettings):
     edit_bash_allowlist: str = "git status,git diff *,git log *"
     keep_api_key_env: bool = False
 
+    # Orchestrator model for runs that do not choose one (opus, sonnet or haiku). Subagents never use opus.
+    default_orchestrator_model: str = "sonnet"
+
+    # Local coding mode (off by default). On: runs may work in any folder that passes the folder check,
+    # coding runs plan first (the user approves the plan) and then build, shell commands are checked one by
+    # one, and commands that need the user ask in the dashboard (see runner/commands.py).
+    local_coding: bool = False
+    # How long a command approval waits for the user. Then it is denied.
+    approval_timeout_seconds: int = Field(default=3600, ge=10, le=86_400)
+    # Skills that the orchestrator may give to agents in coding runs (names of skill folders), and the
+    # folders to find them in. Each run gets copies, so agents cannot change the originals.
+    allowed_skills: str = ""
+    skill_dirs: str = "~/.claude/skills"
+    # Size limit for one copied skill folder.
+    skill_max_mb: int = Field(default=20, ge=1, le=500)
+
     # Commercial use of the local Claude Code connector stays off until provider terms are reviewed.
     commercial_mode: bool = False
 
@@ -69,6 +88,22 @@ class Settings(BaseSettings):
     def workspace_roots(self) -> list[Path]:
         roots = [Path(p).expanduser().resolve() for p in _split(self.allowed_workspace_roots)]
         return [self.data_dir / "workspaces", *roots]
+
+    @property
+    def builtin_skill_names(self) -> list[str]:
+        if not BUILTIN_SKILLS_DIR.is_dir():
+            return []
+        return sorted(p.name for p in BUILTIN_SKILLS_DIR.iterdir() if (p / "SKILL.md").is_file())
+
+    @property
+    def allowed_skill_names(self) -> list[str]:
+        """Agent Fleet's own skills first, then the user's list (AGENT_FLEET_ALLOWED_SKILLS)."""
+        builtin = self.builtin_skill_names
+        return builtin + [name for name in _split(self.allowed_skills) if name not in builtin]
+
+    @property
+    def skill_search_dirs(self) -> list[Path]:
+        return [BUILTIN_SKILLS_DIR, *(Path(p).expanduser() for p in _split(self.skill_dirs))]
 
     @property
     def edit_bash_patterns(self) -> list[str]:

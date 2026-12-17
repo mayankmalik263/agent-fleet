@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { NewRunModal } from "@/features/runs/NewRunModal";
+import { NewRunModal, parseBudget } from "@/features/runs/NewRunModal";
 import { makeRun, makeSystemStatus } from "./fixtures";
 import { mockFetch, renderWithClient } from "./helpers";
 
@@ -14,7 +14,7 @@ function renderModal(routes: Record<string, unknown>) {
 }
 
 const postBody = (fetchMock: ReturnType<typeof mockFetch>) => {
-  const call = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+  const call = fetchMock.mock.calls.find(([input, init]) => init?.method === "POST" && String(input).includes("/api/v1/runs"));
   return call ? JSON.parse(String(call[1]?.body)) : null;
 };
 
@@ -34,6 +34,11 @@ describe("New Run modal", () => {
     expect(submit).toBeDisabled();
     await user.type(screen.getByLabelText("Task description"), "Audit the error handling");
     await user.type(screen.getByLabelText("Run title"), "Audit");
+    // The token budget has no default: the run cannot start until the user picks one.
+    expect(screen.getByText("Pick a token budget.")).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "100k" }));
+    expect(screen.getByRole("button", { name: "100k" })).toHaveAttribute("aria-pressed", "true");
     await user.click(submit);
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: "new-run" })));
@@ -48,6 +53,8 @@ describe("New Run modal", () => {
       confirm_workspace_edit: false,
       web_access: true,
       usage_limit_pct: null,
+      token_budget: 100_000,
+      coding_mode: false,
     });
   });
 
@@ -58,6 +65,7 @@ describe("New Run modal", () => {
       "POST /api/v1/runs": () => ({ status: 201, body: makeRun({ id: "edit-run" }) }),
     });
     await user.type(screen.getByLabelText("Task description"), "Fix the bug");
+    await user.click(screen.getByRole("button", { name: "50k" }));
     expect(screen.getByLabelText("Permission policy")).toHaveValue("workspace_edit");
     const submit = await screen.findByRole("button", { name: "Start run" });
     // Without a path the run uses its own new folder: no confirmation is needed.
@@ -99,6 +107,7 @@ describe("New Run modal", () => {
     await user.click(limit);
     expect(screen.getByText(/On: the run stops when it has used about 10%/)).toBeInTheDocument();
     await user.type(screen.getByLabelText("Task description"), "Find data");
+    await user.click(screen.getByRole("button", { name: "200k" }));
     await user.click(await screen.findByRole("button", { name: "Start run" }));
     await waitFor(() => expect(postBody(fetchMock)).not.toBeNull());
     expect(postBody(fetchMock)).toMatchObject({ usage_limit_pct: 10 });
@@ -118,6 +127,7 @@ describe("New Run modal", () => {
     expect(warning).toHaveTextContent("Local Claude Code is authentication required: Run claude auth login.");
     expect(warning).toHaveTextContent("Start the runner: pnpm dev:runner");
     fireEvent.change(screen.getByLabelText("Task description"), { target: { value: "Plan" } });
+    fireEvent.click(screen.getByRole("button", { name: "500k" }));
     expect(screen.getByRole("button", { name: "Queue run" })).toBeEnabled();
   });
 
@@ -137,10 +147,37 @@ describe("New Run modal", () => {
       }),
     });
     await user.type(screen.getByLabelText("Task description"), "Do it");
+    await user.click(screen.getByRole("button", { name: "50k" }));
     await user.click(await screen.findByRole("button", { name: "Start run" }));
     const error = await screen.findByTestId("run-error");
     expect(error).toHaveTextContent("workspace path is outside the allowed roots");
     expect(error).toHaveTextContent("workspace_path: not allowed");
+  });
+
+  it("takes a token budget of your own and refuses a wrong one", async () => {
+    const user = userEvent.setup();
+    const { fetchMock } = renderModal({
+      "GET /api/v1/system/status": makeSystemStatus(),
+      "POST /api/v1/runs": () => ({ status: 201, body: makeRun({ id: "budget" }) }),
+    });
+    await user.type(screen.getByLabelText("Task description"), "Build a site");
+    const other = screen.getByLabelText("Other");
+    await user.type(other, "12");
+    expect(screen.getByText("Enter 1k to 100m tokens, for example 150k.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start run" })).toBeDisabled();
+    await user.clear(other);
+    await user.type(other, "150k");
+    await user.click(screen.getByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(postBody(fetchMock)).toMatchObject({ token_budget: 150_000 }));
+  });
+
+  it("reads budgets like 150k, 1.5m and 2000", () => {
+    expect(parseBudget("150k")).toBe(150_000);
+    expect(parseBudget(" 1.5M ")).toBe(1_500_000);
+    expect(parseBudget("2000")).toBe(2_000);
+    expect(parseBudget("999")).toBeNull();
+    expect(parseBudget("lots")).toBeNull();
+    expect(parseBudget("200m")).toBeNull();
   });
 
   it("closes with Escape", async () => {

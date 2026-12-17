@@ -104,6 +104,11 @@ def _run(args: list[str], timeout: float, settings: Settings) -> subprocess.Comp
     )
 
 
+def _no_output(command: str, result: subprocess.CompletedProcess[str]) -> str:
+    error = " ".join((result.stderr or "").split())[:300] or "no error text"
+    return f"`{command}` returned no output (exit code {result.returncode}: {error})."
+
+
 def detect(settings: Settings | None = None) -> ClaudeInstallation:
     settings = settings or get_settings()
     exe = find_executable(settings)
@@ -122,7 +127,12 @@ def detect(settings: Settings | None = None) -> ClaudeInstallation:
         match = re.search(r"\d+\.\d+\.\d+", version.stdout)
         info.version = match.group(0) if match else version.stdout.strip()[:40] or None
 
-        helptext = _run([exe, "--help"], timeout, settings).stdout
+        help_result = _run([exe, "--help"], timeout, settings)
+        helptext = help_result.stdout
+        if not helptext.strip():
+            # Seen twice in runner runs: Claude Code answered with no output. Report why, not "update".
+            info.problems.append(_no_output("claude --help", help_result))
+            return info
         info.missing_flags = [flag for flag in REQUIRED_FLAGS if flag not in helptext]
         if info.missing_flags:
             info.problems.append(
@@ -132,6 +142,9 @@ def detect(settings: Settings | None = None) -> ClaudeInstallation:
             )
 
         auth = _run([exe, "auth", "status", "--json"], timeout, settings)
+        if not auth.stdout.strip():
+            info.problems.append(_no_output("claude auth status", auth))
+            return info
         try:
             data = json.loads(auth.stdout or "{}")
         except json.JSONDecodeError:

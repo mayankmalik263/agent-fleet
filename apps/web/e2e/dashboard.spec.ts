@@ -1,5 +1,6 @@
 // End-to-end: the dashboard in a real browser, with the API answered by test data (e2e/api.ts).
 import { expect, test } from "@playwright/test";
+import { makeRun, RUN_ID } from "../tests/fixtures";
 import { mockApi } from "./api";
 
 // Each test gets a new browser context with empty storage, so it starts in the default (simple) view.
@@ -43,10 +44,90 @@ test("New Run: a starting point fills the task and the usage limit is optional",
   await expect(task).toHaveValue(/^Find public datasets for lung CT scans\./);
   await expect(dialog.getByLabel(/Limit Claude usage/)).not.toBeChecked();
   await dialog.getByLabel(/Limit Claude usage/).check();
+  await dialog.getByRole("button", { name: "200k" }).click();
   await dialog.getByRole("button", { name: /Start run|Queue run/ }).click();
   await expect.poll(() => log.posts.length).toBe(1);
   expect(log.posts[0]).toMatchObject({
     path: "/api/v1/runs",
-    body: { permission_policy: "workspace_edit", web_access: true, usage_limit_pct: 10 },
+    body: { permission_policy: "workspace_edit", web_access: true, usage_limit_pct: 10, token_budget: 200_000 },
   });
+});
+
+test("coding run: the approval banner and the plan review", async ({ page }) => {
+  const run = makeRun({
+    source: "dashboard",
+    status: "awaiting_approval",
+    coding_mode: true,
+    phase: "plan_review",
+    workspace_path: "D:\\code\\app",
+    title: "Add login",
+    task_description: "Add login to the app",
+  });
+  const approval = {
+    id: "ap-1",
+    run_id: RUN_ID,
+    requested_by_agent_id: null,
+    action_type: "tool_use",
+    description: "Bash: git add -A",
+    status: "pending",
+    created_at: "2026-12-16T10:00:00Z",
+    resolved_at: null,
+    tool_name: "Bash",
+    tool_input_json: { command: "git add -A" },
+    agent_name: "coder-api",
+    reason: "git add changes the repository",
+    expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+    decision_note: null,
+  };
+  const log = await mockApi(page, run, {
+    "GET /api/v1/config": {
+      local_coding: true,
+      default_orchestrator_model: "opus",
+      max_concurrent_agents: 6,
+      run_timeout_seconds: 10800,
+      approval_timeout_seconds: 3600,
+      allowed_skills: [],
+    },
+    "GET /api/v1/approvals/pending": [approval],
+    [`GET /api/v1/runs/${RUN_ID}/plan`]: {
+      run_id: RUN_ID,
+      phase: "plan_review",
+      status: "awaiting_approval",
+      summary: "One coder builds the login page.",
+      steps: ["Code", "Test"],
+      revisions: [],
+      git_branch: null,
+      agents: [
+        {
+          id: "s1",
+          run_id: RUN_ID,
+          name: "coder-api",
+          base_role: "coder",
+          model: "sonnet",
+          description: "Builds the login API.",
+          tools: null,
+          skills: [],
+          owned_files: ["src/api/"],
+          created_at: "2026-12-16T10:00:00Z",
+          brief_markdown: "# Goal\nBuild the login API.",
+        },
+      ],
+    },
+    "POST /api/v1/approvals/ap-1/approve": { ...approval, status: "approved" },
+    [`POST /api/v1/runs/${RUN_ID}/plan/approve`]: { ...run, status: "queued", phase: "build" },
+  });
+  await page.goto("/");
+  const banner = page.getByRole("region", { name: "Approvals" });
+  await expect(banner).toContainText("git add -A");
+  // A tall dashboard must not squeeze the banner: its whole content and the Allow button stay in view.
+  await expect.poll(() => banner.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  await expect(banner.getByRole("button", { name: "Allow" })).toBeInViewport({ ratio: 1 });
+  await banner.getByRole("button", { name: "Allow" }).click();
+  await expect.poll(() => log.posts.map((p) => p.path)).toContain("/api/v1/approvals/ap-1/approve");
+
+  const plan = page.getByRole("region", { name: "Plan" });
+  await expect(plan).toContainText("One coder builds the login page.");
+  await expect(plan).toContainText("src/api/");
+  await plan.getByRole("button", { name: "Approve and start building" }).click();
+  await expect.poll(() => log.posts.map((p) => p.path)).toContain(`/api/v1/runs/${RUN_ID}/plan/approve`);
 });

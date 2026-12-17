@@ -1,5 +1,5 @@
 "use client";
-import { AlertTriangle, Check, ChevronRight, Copy, Download, FileText, Globe, Loader2, Maximize2, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Copy, Download, FileText, GitBranch, Globe, Loader2, Maximize2, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AgentAvatar } from "@/components/ui/AgentAvatar";
@@ -15,7 +15,10 @@ import { buildReportMarkdown, estimatedCost } from "@/lib/report";
 import type { AgentRead, RunRead, RunRetry, TaskRead } from "@/lib/types";
 import { ClaudeUsageText } from "../usage/ClaudeUsage";
 import { AssistantMessage, EarlierTurns, FollowUpBox, UserMessage } from "./Conversation";
+import { phaseLabel, PlanReview } from "./PlanReview";
+import { AgentTokens } from "./AgentTokens";
 import { RunFiles } from "./RunFiles";
+import { RunLocation } from "./RunLocation";
 
 export interface ReportPanelProps {
   run: RunRead;
@@ -23,6 +26,8 @@ export interface ReportPanelProps {
   agents: AgentRead[];
   runEnded: boolean;
   className?: string;
+  /** The plan review shows elsewhere (beside the graph in the Detailed view). */
+  planElsewhere?: boolean;
 }
 
 function TaskResults({ tasks, agents }: { tasks: TaskRead[]; agents: Map<string, AgentRead> }) {
@@ -70,14 +75,20 @@ function ReportBody({
   onRetry,
   retrying,
   composer = false,
+  planElsewhere = false,
 }: ReportPanelProps & { onRetry: (body?: RunRetry) => void; retrying: boolean; composer?: boolean }) {
   const agentById = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const done = tasks.filter((t) => t.status === "completed").length;
   const webProblem = !run.web_access && /web|internet|search tool|online/i.test(`${run.error_message ?? ""} ${run.final_summary ?? ""}`);
-  const limitStop = !!run.usage_limit_pct && /usage limit/i.test(run.error_message ?? "");
+  const limitStop =
+    (!!run.usage_limit_pct && /usage limit/i.test(run.error_message ?? "")) ||
+    (!!run.token_budget && /token budget/i.test(run.error_message ?? ""));
 
   let main;
-  if (!runEnded) {
+  if (!runEnded && run.coding_mode && run.phase !== "build" && !run.quick_run) {
+    // The plan section above says what happens; no answer is expected yet.
+    main = null;
+  } else if (!runEnded) {
     main = (
       <div role="status" className="flex items-center gap-2 text-[13px] text-fg-2">
         <Loader2 aria-hidden size={15} className="animate-spin text-primary" />
@@ -106,7 +117,7 @@ function ReportBody({
           ) : null}
           {limitStop ? (
             <button type="button" className="af-btn af-btn-primary" disabled={retrying} onClick={() => onRetry({ remove_usage_limit: true })}>
-              <RotateCcw aria-hidden size={13} /> Retry without the limit
+              <RotateCcw aria-hidden size={13} /> Retry without the limit or budget
             </button>
           ) : null}
           <button type="button" className={`af-btn ${webProblem || limitStop ? "" : "af-btn-primary"}`} disabled={retrying} onClick={() => onRetry()}>
@@ -122,9 +133,12 @@ function ReportBody({
       <EarlierTurns run={run} />
       <UserMessage text={run.task_description} />
       <AssistantMessage>
+        {run.coding_mode && !planElsewhere ? <PlanReview run={run} /> : null}
         {main}
+        {run.source !== "claude_code" ? <RunLocation runId={run.id} live={!runEnded} /> : null}
         {run.source !== "claude_code" ? <RunFiles runId={run.id} live={!runEnded} /> : null}
         <TaskResults tasks={tasks} agents={agentById} />
+        <AgentTokens agents={agents} />
       </AssistantMessage>
       {composer && runEnded && run.source !== "claude_code" ? <FollowUpBox run={run} /> : null}
     </div>
@@ -132,7 +146,7 @@ function ReportBody({
 }
 
 /** Panel D: the final answer of the run, shown like a Claude chat reply, with the agents' work and retry actions. */
-export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: ReportPanelProps) {
+export function ReportPanel({ run, tasks, agents, runEnded, className = "", planElsewhere = false }: ReportPanelProps) {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const retry = useRetryRun(run.id);
@@ -163,7 +177,7 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
 
   const body = <ReportBody run={run} tasks={tasks} agents={agents} runEnded={runEnded} onRetry={onRetry} retrying={retry.isPending} />;
   const mainBody = (
-    <ReportBody run={run} tasks={tasks} agents={agents} runEnded={runEnded} onRetry={onRetry} retrying={retry.isPending} composer />
+    <ReportBody run={run} tasks={tasks} agents={agents} runEnded={runEnded} onRetry={onRetry} retrying={retry.isPending} composer planElsewhere={planElsewhere} />
   );
 
   return (
@@ -198,6 +212,12 @@ export function ReportPanel({ run, tasks, agents, runEnded, className = "" }: Re
           <FileText aria-hidden size={12} /> {run.title}
         </span>
         <span>Model: {run.orchestrator_model}</span>
+        {run.coding_mode && phaseLabel(run) ? <span className="text-fg-2">{phaseLabel(run)}</span> : null}
+        {run.git_branch ? (
+          <span className="flex items-center gap-1" title="The run's changes are on this Git branch. Agent Fleet never pushes.">
+            <GitBranch aria-hidden size={12} /> <span className="af-mono">{run.git_branch}</span>
+          </span>
+        ) : null}
         <span className="flex items-center gap-1">
           <Globe aria-hidden size={12} /> Web access: {run.web_access ? "on" : "off"}
         </span>

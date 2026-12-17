@@ -1,4 +1,5 @@
 from .agent import Agent
+from .agent_spec import RunAgentSpec
 from .approval import ApprovalRequest
 from .event import RunEvent
 from .identity import LOCAL_USER_ID, LOCAL_WORKSPACE_ID, User, Workspace
@@ -15,6 +16,7 @@ __all__ = [
     "ApprovalRequest",
     "ProviderConnection",
     "Run",
+    "RunAgentSpec",
     "RunEvent",
     "RunnerDevice",
     "Task",

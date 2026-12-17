@@ -3,35 +3,115 @@
 @import "tailwindcss";
 
 /*
-  Palette. Change these variables to re-theme the whole dashboard.
+  Palette: brand B Formation. Ink and lime; other colours only show state.
+  Dark is the default. [data-theme="light"] on <html> switches to the light set.
   Components use only these tokens (through the Tailwind theme below or var()).
 */
 :root {
-  --af-bg: #171719;
-  --af-panel: #242428;
-  --af-panel-2: #2b2b30;
-  --af-border: #44434b;
-  --af-border-soft: #34333a;
-  --af-primary: #a855f7;
-  --af-blue: #3b82f6;
-  --af-green: #22c55e;
-  --af-orange: #f97316;
-  --af-yellow: #eab308;
-  --af-red: #ef4444;
-  --af-text: #f4f4f5;
-  --af-text-2: #a1a1aa;
-  --af-text-3: #8b8b95;
-  --af-focus: #c084fc;
+  --af-bg: #0b0c0f;
+  --af-panel: #121419;
+  --af-panel-2: #191c22;
+  --af-panel-3: #20242c;
+  --af-border: #353b46;
+  --af-border-soft: #262a33;
+  /* Lime as text and lines. --af-accent is the fill of the main button. */
+  --af-primary: #d4f25a;
+  --af-accent: #d4f25a;
+  --af-accent-hover: #e2f87f;
+  --af-on-accent: #0e0f12;
+  --af-blue: #8ab4ff;
+  --af-green: #5ee2c4;
+  --af-orange: #ffb067;
+  --af-yellow: #e8c468;
+  --af-red: #ff8a8a;
+  --af-text: #edeef2;
+  --af-text-2: #a7acb8;
+  --af-text-3: #878d9a;
+  --af-focus: #d4f25a;
+  /* State colours of the formation graph. */
+  --af-live: #d4f25a;
+  --af-live-soft: rgb(212 242 90 / 0.14);
+  --af-needs-bg: #24180c;
+  --af-needs-line: #6b3a12;
+  --af-done-soft: rgb(94 226 196 / 0.12);
+  --af-fail-bg: #2a1416;
+  --af-fail-line: #5a2326;
+  --af-edge: #3a404c;
+  --af-dot: #1d2129;
+  --af-skel: #1e2129;
+  --af-add-bg: #0f2a25;
+  --af-del-bg: #2e1517;
+  --af-shadow: 0 8px 24px rgb(0 0 0 / 0.36);
+  /* Agent identity tints (always shown with the agent's name). */
+  --af-tint-0: #c9cdd6;
+  --af-tint-0-bg: #262a33;
+  --af-tint-1: #8ab4ff;
+  --af-tint-1-bg: #16233a;
+  --af-tint-2: #f4a6c8;
+  --af-tint-2-bg: #33192a;
+  --af-tint-3: #b7a6ff;
+  --af-tint-3-bg: #221c3d;
+  --af-tint-4: #8fe3b0;
+  --af-tint-4-bg: #13291d;
   color-scheme: dark;
+}
+
+[data-theme="light"] {
+  --af-bg: #f4f3ef;
+  --af-panel: #ffffff;
+  --af-panel-2: #f0eee9;
+  --af-panel-3: #e7e4dd;
+  --af-border: #cbc6bc;
+  --af-border-soft: #e2dfd8;
+  --af-primary: #4d6600;
+  --af-accent: #d4f25a;
+  --af-accent-hover: #c6e648;
+  --af-on-accent: #15161a;
+  --af-blue: #1d4ed8;
+  --af-green: #0f766e;
+  --af-orange: #9a4a0a;
+  --af-yellow: #7a5d00;
+  --af-red: #b42318;
+  --af-text: #15161a;
+  --af-text-2: #4e535e;
+  --af-text-3: #5f6470;
+  --af-focus: #15161a;
+  --af-live: #5e7d00;
+  --af-live-soft: rgb(110 150 0 / 0.12);
+  --af-needs-bg: #fff4ea;
+  --af-needs-line: #f0c394;
+  --af-done-soft: rgb(15 118 110 / 0.09);
+  --af-fail-bg: #fef1f0;
+  --af-fail-line: #f3b8b2;
+  --af-edge: #c9c4ba;
+  --af-dot: #e3e0d9;
+  --af-skel: #ece9e3;
+  --af-add-bg: #e3f4f1;
+  --af-del-bg: #fdecea;
+  --af-shadow: 0 8px 24px rgb(21 22 26 / 0.08);
+  --af-tint-0: #4e535e;
+  --af-tint-0-bg: #eceae5;
+  --af-tint-1: #2f6fdb;
+  --af-tint-1-bg: #e6eefc;
+  --af-tint-2: #c2417e;
+  --af-tint-2-bg: #fbeaf2;
+  --af-tint-3: #6d55d6;
+  --af-tint-3-bg: #eeeafc;
+  --af-tint-4: #1f7a4a;
+  --af-tint-4-bg: #e4f4ea;
+  color-scheme: light;
 }
 
 @theme inline {
   --color-bg: var(--af-bg);
   --color-panel: var(--af-panel);
   --color-panel-2: var(--af-panel-2);
+  --color-panel-3: var(--af-panel-3);
   --color-line: var(--af-border);
   --color-line-soft: var(--af-border-soft);
   --color-primary: var(--af-primary);
+  --color-accent: var(--af-accent);
+  --color-on-accent: var(--af-on-accent);
   --color-blue: var(--af-blue);
   --color-green: var(--af-green);
   --color-orange: var(--af-orange);
@@ -40,8 +120,8 @@
   --color-fg: var(--af-text);
   --color-fg-2: var(--af-text-2);
   --color-fg-3: var(--af-text-3);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  --font-sans: var(--font-plex), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
 }
 
 @layer base {
@@ -61,7 +141,8 @@
     outline-offset: 2px;
   }
   ::selection {
-    background: color-mix(in srgb, var(--af-primary) 40%, transparent);
+    background: var(--af-accent);
+    color: var(--af-on-accent);
   }
   * {
     scrollbar-width: thin;
@@ -71,17 +152,15 @@
 
 @layer components {
   .af-label {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--af-text-2);
   }
   .af-panel {
     background: var(--af-panel);
     border: 1px solid var(--af-border-soft);
     border-radius: 10px;
-    box-shadow: 0 1px 0 rgb(255 255 255 / 0.02) inset, 0 8px 24px rgb(0 0 0 / 0.25);
+    box-shadow: var(--af-shadow);
   }
   .af-input {
     background: var(--af-bg);
@@ -121,13 +200,25 @@
     cursor: not-allowed;
   }
   .af-btn-primary {
-    background: var(--af-primary);
-    border-color: var(--af-primary);
-    color: #fff;
+    background: var(--af-accent);
+    border-color: var(--af-accent);
+    color: var(--af-on-accent);
+    font-weight: 600;
   }
   .af-btn-primary:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--af-primary) 88%, white);
-    border-color: color-mix(in srgb, var(--af-primary) 88%, white);
+    background: var(--af-accent-hover);
+    border-color: var(--af-accent-hover);
+  }
+  /* Stop: the one destructive action, so it is red, not the lime accent. */
+  .af-btn-stop {
+    border-color: color-mix(in oklab, var(--af-red) 60%, transparent);
+    background: color-mix(in oklab, var(--af-red) 16%, transparent);
+    color: var(--af-text);
+    font-weight: 600;
+  }
+  .af-btn-stop:hover:not(:disabled) {
+    border-color: var(--af-red);
+    background: color-mix(in oklab, var(--af-red) 28%, transparent);
   }
   .af-icon-btn {
     display: inline-flex;
@@ -182,7 +273,7 @@
   --xy-controls-button-color-hover: var(--af-text);
   --xy-controls-button-border-color: var(--af-border-soft);
   --xy-minimap-background-color: var(--af-bg);
-  --xy-minimap-mask-background-color: rgb(23 23 25 / 0.6);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--af-bg) 60%, transparent);
   --xy-attribution-background-color: transparent;
 }
 .af-flow .react-flow__node {
@@ -215,5 +306,277 @@
   }
   .react-flow__edge-path {
     animation: none !important;
+  }
+}
+
+/*
+  The live formation graph (features/network).
+  Motion thesis: one focal moment, the spawn. An agent flies out of its parent to its slot,
+  its line draws behind it, pulses travel along the lines while agents work.
+  Ease out: cubic-bezier(0.16, 1, 0.3, 1). Reduced motion keeps colour and text, drops all movement.
+*/
+.af-formation {
+  --af-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+.af-node {
+  position: relative;
+  box-sizing: border-box;
+  width: 216px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--af-panel);
+  border: 1px solid var(--af-border);
+  box-shadow: var(--af-shadow);
+  color: var(--af-text);
+  font-size: 13px;
+  text-align: left;
+  transition: border-color 200ms ease-out, opacity 200ms ease-out;
+}
+.af-node[data-simple="true"] {
+  width: 236px;
+}
+.af-node[data-selected="true"] {
+  border-color: var(--af-text-2);
+}
+.af-node[data-dimmed="true"] {
+  opacity: 0.45;
+}
+.af-node[data-state="waits"] {
+  border-color: var(--af-orange);
+  background: var(--af-needs-bg);
+}
+.af-node[data-state="done"] {
+  border-color: var(--af-green);
+}
+.af-node[data-state="failed"] {
+  border-color: var(--af-red);
+  background: var(--af-fail-bg);
+}
+.af-node[data-state="planned"] {
+  background: transparent;
+  border: 1.5px dashed var(--af-border);
+  box-shadow: none;
+  color: var(--af-text-3);
+}
+.af-node-tile {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.af-node-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 18px;
+  color: var(--af-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.af-node-state > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.af-node[data-state="working"] .af-node-state {
+  color: var(--af-text);
+}
+.af-node[data-state="waits"] .af-node-state {
+  color: var(--af-orange);
+}
+.af-node[data-state="done"] .af-node-state {
+  color: var(--af-green);
+}
+.af-node[data-state="failed"] .af-node-state {
+  color: var(--af-red);
+}
+
+/* A light that runs round the border while an agent works. */
+@property --af-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+.af-beamring {
+  position: absolute;
+  inset: -1px;
+  border-radius: 14px;
+  padding: 1.5px;
+  pointer-events: none;
+  background: conic-gradient(from var(--af-angle), transparent 0 72%, var(--af-live) 88%, transparent 100%);
+  -webkit-mask:
+    linear-gradient(var(--af-text) 0 0) content-box,
+    linear-gradient(var(--af-text) 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: af-spin 2.4s linear infinite;
+}
+@keyframes af-spin {
+  to {
+    --af-angle: 360deg;
+  }
+}
+.af-spinner {
+  transform-origin: 50% 50%;
+  animation: af-rot 1s linear infinite;
+}
+@keyframes af-rot {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The spawn: the node starts on its parent, small, and flies to its slot. */
+.af-spawn {
+  animation: af-spawn 700ms var(--af-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+@keyframes af-spawn {
+  from {
+    opacity: 0;
+    transform: translate(var(--af-from-x, 0), var(--af-from-y, -120px)) scale(0.45);
+  }
+  20% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.af-appear {
+  animation: af-appear 300ms ease-out both;
+}
+@keyframes af-appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Lines. pathLength="1" lets one dash pattern fit every line. */
+.af-edge-line {
+  fill: none;
+  stroke: var(--af-edge);
+  stroke-width: 1.5;
+}
+.af-edge-line[data-kind="planned"] {
+  stroke-dasharray: 0.01 0.012;
+}
+.af-edge-line[data-kind="message"] {
+  stroke-dasharray: 0.008 0.016;
+  opacity: 0.7;
+}
+.af-edge-draw {
+  stroke-dasharray: 1;
+  animation: af-draw 800ms var(--af-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+}
+@keyframes af-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.af-edge-pulse {
+  fill: none;
+  stroke: var(--af-live);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 0.12 0.88;
+  animation: af-flow 1.4s linear infinite;
+}
+.af-edge-pulse[data-tone="done"] {
+  stroke: var(--af-green);
+}
+/* The final answer's lines pulse twice, then rest. */
+.af-edge-pulse[data-once] {
+  animation: af-flow-once 1.4s linear 2 forwards;
+}
+@keyframes af-flow-once {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+/* When the formation grows, the nodes already there slide to their new slots. */
+.af-formation .react-flow__node {
+  transition: transform 500ms var(--af-ease-out);
+}
+@keyframes af-flow {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Activity steps enter from below; the last step of a working agent has a caret. */
+.af-step-enter {
+  animation: af-appear 250ms ease-out both;
+}
+.af-caret::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 1em;
+  margin-left: 4px;
+  vertical-align: -2px;
+  background: var(--af-live);
+  animation: af-blink 1s steps(1, end) infinite;
+}
+@keyframes af-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.af-skel {
+  background: linear-gradient(90deg, var(--af-skel) 0%, var(--af-panel-3) 50%, var(--af-skel) 100%);
+  background-size: 200% 100%;
+  animation: af-shimmer 1.6s linear infinite;
+}
+@keyframes af-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .af-beamring {
+    animation: none;
+    background: none;
+    border: 1.5px solid var(--af-live);
+    padding: 0;
+  }
+  .af-spinner,
+  .af-spawn,
+  .af-appear,
+  .af-step-enter,
+  .af-edge-draw,
+  .af-caret::after,
+  .af-skel {
+    animation: none;
+  }
+  .af-edge-pulse {
+    display: none;
+  }
+  .af-formation .react-flow__node {
+    transition: none;
   }
 }

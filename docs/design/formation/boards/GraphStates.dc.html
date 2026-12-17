@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Graph states</title>
+<meta name="description" content="Agent Fleet concept: Graph states">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+/* Hallmark · checked: 2026-12-16 · genre: modern-minimal · shape: app screen · theme: brand B Formation (inherited) · v2.0.0
+ * critique: the live spawn graph is the screen's one object; lime means alive (working, action), colour elsewhere is state
+ * answered F24: graph nodes keep edge plus shadow; the edge reads on the dot grid, the shadow lifts nodes above the lines */
+
+:root{--page:#0B0C0F;--surface:#121419;--surface-2:#191C22;--surface-3:#20242C;--line:#262A33;--line-strong:#353B46;
+--text:#EDEEF2;--text-2:#A7ACB8;--text-3:#878D9A;--accent:#D4F25A;--accent-hover:#E2F87F;--on-accent:#0E0F12;
+--live:#D4F25A;--live-soft:#D4F25A24;--needs:#FFB067;--needs-bg:#24180C;--needs-line:#6B3A12;
+--done:#5EE2C4;--done-soft:#5EE2C41F;--fail:#FF8A8A;--fail-bg:#2A1416;--edge:#3A404C;--dot:#1D2129;--skel:#1E2129;
+--a0:#C9CDD6;--a0-bg:#262A33;--a1:#8AB4FF;--a1-bg:#16233A;--a2:#F4A6C8;--a2-bg:#33192A;--a3:#B7A6FF;--a3-bg:#221C3D;
+--add:#5EE2C4;--add-bg:#0F2A25;--del:#FF8A8A;--del-bg:#2E1517;--focus:#D4F25A;--shadow:0 8px 24px #0000005c;--seg-shadow:0 1px 2px #0000002e;--fail-line:#5A2326;--font-ui:'IBM Plex Sans',system-ui,sans-serif;--font-code:'JetBrains Mono',ui-monospace,monospace;
+--ease-out:cubic-bezier(0.16,1,0.3,1);--dur-micro:150ms;--dur-short:250ms}
+html,body{margin:0;overflow-x:clip;background:var(--page)}
+::selection{background:var(--accent);color:var(--on-accent)}
+*{scrollbar-color:var(--line-strong) transparent;scrollbar-width:thin}
+a{color:var(--text-2);text-underline-offset:3px;transition:color var(--dur-micro) ease-out}a:hover{color:var(--text)}a:active{opacity:.75}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.btn{min-height:36px;padding:0 16px;border-radius:9px;border:1px solid var(--line-strong);background:transparent;color:var(--text);font:500 14px/1 var(--font-ui);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;white-space:nowrap;transition:background-color var(--dur-micro) ease-out,border-color var(--dur-micro) ease-out}
+.btn:hover{background:var(--surface-2);color:var(--text)}.btn:active{transform:translateY(1px)}.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}.btn-primary:hover{background:var(--accent-hover);color:var(--on-accent)}
+.btn-icon{width:36px;padding:0}
+.nav{color:var(--text-2);text-decoration:none;padding:8px 12px;border-radius:8px;font-size:14px}.nav:hover{background:var(--surface-2);color:var(--text)}
+.num{font-variant-numeric:tabular-nums}
+.code{font-family:var(--font-code)}
+.seg{display:inline-flex;padding:4px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line)}
+.seg a{padding:4px 12px;border-radius:7px;font-size:13px;color:var(--text-2);text-decoration:none}.seg a[aria-current]{background:var(--surface);color:var(--text);box-shadow:var(--seg-shadow)}
+/* graph */
+.stage{position:relative;width:940px;height:640px;margin:0 auto;background-image:radial-gradient(var(--dot) 1.2px,transparent 1.2px);background-size:20px 20px}
+.edges{position:absolute;inset:0;width:940px;height:640px;overflow:visible}
+.edge{fill:none;stroke:var(--edge);stroke-width:1.5;stroke-dasharray:1;stroke-dashoffset:0}
+.edge-spawn{stroke-dasharray:.008 .012}
+.beam{fill:none;stroke:var(--live);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:.12 .88;stroke-dashoffset:1}
+.beam-done{stroke:var(--done)}
+@keyframes flow{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes flow-rev{from{stroke-dashoffset:0}to{stroke-dashoffset:1}}
+.node{position:absolute;width:216px;box-sizing:border-box;padding:12px;border-radius:14px;background:var(--surface);border:1px solid var(--line-strong);box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px;font-size:13px}
+.node[aria-current]{border-color:var(--text-2)}
+.node .ring{position:absolute;inset:-1px;border-radius:14px;border:1.5px solid transparent;pointer-events:none}
+.ring-wait{border-color:var(--needs)!important;background:var(--needs-bg)}
+.ring-done{border-color:var(--done)!important}
+.ring-fail{border-color:var(--fail)!important;background:var(--fail-bg)}
+.node-head{position:relative;display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:12px;align-items:center}
+.tile{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center}
+.node-name{font-weight:600;font-size:14px;color:var(--text);line-height:1.2}
+.node-model{font:12px var(--font-code);color:var(--text-3)}
+.node-tok{font-size:12px;color:var(--text-2)}
+.node-state{position:relative;height:18px;color:var(--text-2)}
+.st{position:absolute;inset:0;display:flex;align-items:center;gap:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st svg{flex:none}
+.st-work{color:var(--text)}.st-wait{color:var(--needs)}.st-done{color:var(--done)}.st-fail{color:var(--fail)}.st-queued,.st-plan{color:var(--text-3)}
+/* border beam: a moving light on the border while an agent works */
+@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}
+.beamring{position:absolute;inset:-1px;border-radius:14px;padding:1.5px;pointer-events:none;
+ background:conic-gradient(from var(--ang),transparent 0 72%,var(--live) 88%,transparent 100%);
+ -webkit-mask:linear-gradient(var(--text) 0 0) content-box,linear-gradient(var(--text) 0 0);-webkit-mask-composite:xor;mask-composite:exclude;
+ animation:spin 2.4s linear infinite}
+@keyframes spin{to{--ang:360deg}}
+.spinner{animation:rot 1s linear infinite;transform-origin:50% 50%}
+@keyframes rot{to{transform:rotate(360deg)}}
+.ghost{position:absolute;width:216px;height:84px;box-sizing:border-box;border-radius:14px;border:1.5px dashed var(--line-strong);background:transparent;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--text-3)}
+.ghost b{color:var(--text-2);font-weight:600;font-size:14px}
+/* panel */
+.panel{color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:16px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);padding:0 12px}
+.tab{padding:12px 8px;font-size:14px;color:var(--text-2);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab[aria-current]{color:var(--text);border-bottom-color:var(--text)}
+.tab:hover{color:var(--text)}
+.step{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:12px;align-items:start;padding:8px 0;font-size:13px;line-height:1.45}
+.step .ico{width:20px;height:20px;border-radius:6px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;color:var(--text-2)}
+.step time{font:12px var(--font-code);color:var(--text-3)}
+.diff{font:12.5px/1.7 var(--font-code);border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.dl{padding:0 12px;white-space:pre;color:var(--text-2)}
+.dl-add{background:var(--add-bg);color:var(--text)}.dl-del{background:var(--del-bg);color:var(--text)}
+.dl b{display:inline-block;width:14px;font-weight:500}.dl-add b{color:var(--add)}.dl-del b{color:var(--del)}
+.pill{display:inline-flex;align-items:center;gap:8px;min-height:28px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:500;white-space:nowrap}
+.stepper{display:flex;align-items:center;gap:4px;list-style:none;margin:0;padding:0;font-size:13px}
+.stepper li{position:relative;display:flex;align-items:center;gap:4px;color:var(--text-3)}
+.stepper .sp{position:relative;padding:4px 8px;border-radius:8px}
+.stepper .sp-on{position:absolute;inset:0;border-radius:8px;background:var(--surface-3);opacity:0}
+.stepper .sp span{position:relative}
+.chev{color:var(--line-strong)}
+.legend{display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--text-2)}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.sw{width:14px;height:10px;border-radius:3px;display:inline-block}
+.skel{background:var(--skel);border-radius:6px}
+/* the graph keeps its shape and shrinks on narrow screens */
+.graphbox{position:relative;overflow:auto;padding:84px 0 12px;min-height:736px}
+@media (max-width:1100px){.stage{zoom:.8}.graphbox{min-height:0;padding-bottom:64px}}
+@media (max-width:760px){.stage{zoom:.37}.graphbox{padding-top:232px}.legend-canvas{display:none!important}.stepper{flex-wrap:wrap}}
+@media (prefers-reduced-motion:reduce){.tl,.tl *{animation:none!important;transition:none!important}.beam{display:none}.beamring{animation:none;background:none;border:1.5px solid var(--live)}}
+@property --tok{syntax:'<integer>';inherits:false;initial-value:204}.ticker{counter-reset:tok var(--tok)}.ticker::after{content:counter(tok) "k tokens"}.shimmer{background:linear-gradient(90deg,var(--skel) 0%,var(--surface-3) 50%,var(--skel) 100%);background-size:200% 100%;animation:sh 1.6s linear infinite}@keyframes sh{from{background-position:200% 0}to{background-position:-200% 0}}@media (prefers-reduced-motion:reduce){.shimmer{animation:none}}
+</style>
+</helmet>
+<div style="min-height:420px;background:var(--page);color:var(--text);font-family:var(--font-ui);padding:32px;box-sizing:border-box"><h1 style="margin:0 0 20px;font-size:23px;font-weight:600">The graph in every state</h1><div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px"><section style="display:flex;flex-direction:column;gap:10px;min-width:0"><h2 style="margin:0;font-size:15px;font-weight:600">Loading</h2><p style="margin:0;color:var(--text-2);font-size:13px;line-height:1.5">The shape of the graph shows while the run loads.</p><div class="panel" style="overflow:hidden;min-height:300px;display:flex;align-items:center"><div class="stage" style="zoom:.34"><svg class="edges" viewBox="0 0 940 640" aria-hidden="true"><path class="edge" style="stroke:var(--skel)" d="M470 128 C470 190 230 180 230 236"></path><path class="edge" style="stroke:var(--skel)" d="M470 128 C470 190 710 180 710 236"></path><path class="edge" style="stroke:var(--skel)" d="M470 128 L470 404"></path></svg><div class="skel shimmer" style="position:absolute;left:362px;top:36px;width:216px;height:84px;border-radius:14px"></div><div class="skel shimmer" style="position:absolute;left:122px;top:236px;width:216px;height:84px;border-radius:14px"></div><div class="skel shimmer" style="position:absolute;left:602px;top:236px;width:216px;height:84px;border-radius:14px"></div><div class="skel shimmer" style="position:absolute;left:362px;top:404px;width:216px;height:84px;border-radius:14px"></div></div></div></section><section style="display:flex;flex-direction:column;gap:10px;min-width:0"><h2 style="margin:0;font-size:15px;font-weight:600">Empty</h2><p style="margin:0;color:var(--text-2);font-size:13px;line-height:1.5">The first screen teaches what a run is.</p><div class="panel" style="min-height:300px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center"><span style="color:var(--text-3)"><svg viewBox="0 0 256 256" aria-hidden="true" width="40" height="40"><path fill="currentColor" d="M128.0 24.0 L208.0 104.0 L171.2 140.8 L128.0 97.5 L84.8 140.8 L48.0 104.0Z M74.0 158.0 L118.0 202.0 L94.0 226.0 L74.0 206.1 L54.0 226.0 L30.0 202.0Z M182.0 158.0 L226.0 202.0 L202.0 226.0 L182.0 206.1 L162.0 226.0 L138.0 202.0Z"></path></svg></span><b style="font-size:16px;font-weight:600">No runs yet</b><span style="color:var(--text-2);font-size:13px;line-height:1.5;max-width:300px">Describe a task. The orchestrator plans it, then you watch each agent work here.</span><button type="button" class="btn btn-primary">New run</button></div></section><section style="display:flex;flex-direction:column;gap:10px;min-width:0"><h2 style="margin:0;font-size:15px;font-weight:600">Error</h2><p style="margin:0;color:var(--text-2);font-size:13px;line-height:1.5">The error says what broke and how to fix it.</p><div class="panel" style="min-height:300px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;gap:12px;padding:24px;background:var(--fail-bg);border-color:var(--fail-line)"><span style="color:var(--fail);display:inline-flex;gap:8px;align-items:center;font-weight:600"><svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>The runner is not running</span><span style="color:var(--text);font-size:13px;line-height:1.5">Agents cannot start. Start the runner in a terminal:</span><code style="font:13px var(--font-code);padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line)">pnpm dev:runner</code><div><button type="button" class="btn">Check again</button></div></div></section><section style="display:flex;flex-direction:column;gap:10px;min-width:0"><h2 style="margin:0;font-size:15px;font-weight:600">Agent failed</h2><p style="margin:0;color:var(--text-2);font-size:13px;line-height:1.5">The node turns red and keeps its next steps on it.</p><div class="panel" style="min-height:300px;box-sizing:border-box;position:relative;padding:24px;display:flex;align-items:center;justify-content:center"><div class="node" style="position:relative"><span class="ring ring-fail"></span><div class="node-head"><span class="tile" style="color:var(--a2);background:var(--a2-bg)"><svg viewBox="0 0 24 24" aria-hidden="true" width="16" height="16"><path fill="currentColor" d="M12 4l9 9-3.5 3.5L12 11l-5.5 5.5L3 13z"></path></svg></span><div style="min-width:0"><div class="node-name">discount-coder</div><div class="node-model">sonnet</div></div><span class="node-tok num">31k</span></div><div class="node-state"><span class="st st-fail"><svg viewBox="0 0 24 24" aria-hidden="true" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"></path></svg><span>2 of 9 tests fail</span></span></div><div style="position:relative;display:flex;flex-wrap:wrap;gap:6px"><button type="button" class="btn" style="min-height:32px;font-size:13px">Retry agent</button><button type="button" class="btn" style="min-height:32px;font-size:13px">See the error</button></div></div></div></section></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

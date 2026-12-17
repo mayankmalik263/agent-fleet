@@ -66,7 +66,7 @@ Claude Code does not start a project MCP server until you approve it. Do these s
 
 3. Approve the `agent-fleet` server when Claude Code asks.
 4. Type `/mcp` in the session.
-5. Make sure that the list shows `agent-fleet` as connected with 13 tools.
+5. Make sure that the list shows `agent-fleet` as connected with 17 tools.
 
 Before approval, this command shows "Pending approval":
 
@@ -76,8 +76,10 @@ claude mcp get agent-fleet
 
 ### 3.2 Tool permissions
 
-`.claude/settings.json` allows all 13 tools (`mcp__agent-fleet__<tool>`), so Claude Code does not ask for
-each call.
+`.claude/settings.json` allows the 13 orchestration tools (`mcp__agent-fleet__<tool>`), so Claude Code does not
+ask for each call. The 4 tools of local coding mode (`define_agent`, `remove_agent`, `propose_plan`,
+`approve_tool_use`) are for the runner's coding runs. They are not allowed there, so Claude Code asks first.
+`define_agent` and `propose_plan` refuse runs that are not coding runs in the planning phase.
 
 ### 3.3 Use Agent Fleet from other projects
 
@@ -114,6 +116,29 @@ The runner writes this environment for the run-bound server (`runner/worker.py`,
 | `AGENT_FLEET_WORKSPACE_ID` | the runner's workspace id |
 | `AGENT_FLEET_RUN_ID` | the run id |
 | `AGENT_FLEET_LOG_LEVEL` | `WARNING` |
+| `AGENT_FLEET_MCP_PROFILE` | `run`, `planning` or `build` (see 4.2) |
+
+### 4.2 Tool profiles (fewer tokens)
+
+Every listed tool schema enters the context of every agent on every turn. A runner session therefore lists
+only the tools its phase needs (`mcp/server.py`, `TOOL_PROFILES`, `apply_profile`):
+
+| Profile | Used for | Tools |
+|---|---|---|
+| `run` | normal runs and quick coding runs | `complete_run`, `fail_run` |
+| `planning` | the planning phase of a coding run | `define_agent`, `remove_agent`, `propose_plan`, `complete_run`, `fail_run` |
+| `build` | the build phase of a coding run | `complete_run`, `fail_run`, `approve_tool_use` |
+
+The profiles also drop the output schemas and use short server instructions. The schemas shrink from about
+34k characters to 0.7k (`run`), 3.3k (`planning`) and 1.2k (`build`). Without a profile (free mode) the
+server lists every tool.
+
+The runner records agents, tasks and results itself from the stream: an `Agent` tool call becomes a task, and
+the subagent's answer becomes the task result. Subagents do not call MCP tools to report.
+
+The Scrapling server gets `AGENT_FLEET_SCRAPLING_TOOLS=make_request,browser_fetch_once` (plus
+`download_file` when downloads are on). It then lists only those tools, with the main arguments only: about
+3.8k characters instead of 50k.
 
 ### 4.1 Why `-I` (isolated mode)
 

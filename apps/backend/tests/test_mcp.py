@@ -24,6 +24,11 @@ ALL_TOOLS = {
     "complete_run",
     "fail_run",
     "query_code_graph",
+    # Local coding mode.
+    "define_agent",
+    "remove_agent",
+    "propose_plan",
+    "approve_tool_use",
 }
 
 

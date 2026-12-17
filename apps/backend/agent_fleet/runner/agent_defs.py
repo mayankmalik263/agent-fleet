@@ -6,12 +6,18 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core.config import REPO_ROOT
+from ..core.config import REPO_ROOT, get_settings
+from .coding_rules import RULES
 
 AGENTS_DIR = REPO_ROOT / ".claude" / "agents"
-_LIST_FIELDS = {"tools", "disallowedTools"}
+_LIST_FIELDS = {"tools", "disallowedTools", "skills"}
 # permissionMode is never passed: the run's permission policy decides, and bypass must stay impossible.
-_PASS_FIELDS = ("description", "tools", "disallowedTools", "model", "maxTurns", "effort")
+_PASS_FIELDS = ("description", "tools", "disallowedTools", "model", "maxTurns", "effort", "skills")
+
+
+def saved_agents_dir() -> Path:
+    """Agents that the user saved from a coding run ("Save this agent"). Not in the repository."""
+    return get_settings().data_dir / "agents"
 
 
 @dataclass
@@ -51,17 +57,53 @@ def parse_markdown(text: str) -> AgentDefinition:
     )
 
 
-def load_definitions(directory: Path = AGENTS_DIR) -> dict[str, AgentDefinition]:
+def load_definitions(
+    directory: Path = AGENTS_DIR, *, include_saved: bool = True, coding: bool = False
+) -> dict[str, AgentDefinition]:
+    """The built-in roles, plus the user's saved agents (a saved agent never replaces a built-in role).
+    Roles marked `codingOnly: true` (designer, coder, tester) and saved agents load only for coding runs."""
     defs: dict[str, AgentDefinition] = {}
     for path in sorted(directory.glob("*.md")):
         definition = parse_markdown(path.read_text(encoding="utf-8"))
+        if str(definition.fields.get("codingOnly", "")).lower() == "true" and not coding:
+            continue
+        rules = RULES.get(str(definition.fields.get("rules", "")))
+        if rules:  # `rules: coding|testing|review` adds the shared quality rules (runner/coding_rules.py)
+            definition.prompt = f"{definition.prompt}\n\n{rules}"
         defs[definition.name] = definition
+    saved = saved_agents_dir()
+    if coding and include_saved and directory == AGENTS_DIR and saved.is_dir():
+        for path in sorted(saved.glob("*.md")):
+            try:
+                definition = parse_markdown(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if definition.name not in defs and definition.model != "opus":
+                defs[definition.name] = definition
     return defs
 
 
-def agents_json(defs: dict[str, AgentDefinition]) -> str:
-    payload = {
+def agents_payload(defs: dict[str, AgentDefinition]) -> dict[str, dict[str, object]]:
+    return {
         name: {"prompt": d.prompt, **{k: d.fields[k] for k in _PASS_FIELDS if k in d.fields}}
         for name, d in defs.items()
     }
-    return json.dumps(payload, indent=2)
+
+
+def agents_json(defs: dict[str, AgentDefinition]) -> str:
+    return json.dumps(agents_payload(defs), indent=2)
+
+
+def to_markdown(definition: AgentDefinition) -> str:
+    """The .md file of an agent definition (for saved agents)."""
+    lines = ["---", f"name: {definition.name}"]
+    for key in _PASS_FIELDS:
+        if key not in definition.fields:
+            continue
+        value = definition.fields[key]
+        if isinstance(value, list):
+            value = ", ".join(str(v) for v in value)
+        text = str(value).replace("\n", " ")
+        lines.append(f"{key}: {text}")
+    lines += ["---", "", definition.prompt.strip(), ""]
+    return "\n".join(lines)

@@ -14,7 +14,12 @@ export const queryKeys = {
   messages: (runId: string) => ["messages", runId] as const,
   approvals: (runId: string) => ["approvals", runId] as const,
   files: (runId: string) => ["files", runId] as const,
+  location: (runId: string) => ["location", runId] as const,
   thread: (runId: string) => ["thread", runId] as const,
+  config: ["config"] as const,
+  plan: (runId: string) => ["plan", runId] as const,
+  pendingApprovals: ["approvals-pending"] as const,
+  recentFolders: ["recent-folders"] as const,
 };
 
 export function useOverview() {
@@ -39,9 +44,34 @@ export function useRunFiles(runId: string, live: boolean) {
   return useQuery({ queryKey: queryKeys.files(runId), queryFn: () => api.runFiles(runId), refetchInterval: live ? 5_000 : false });
 }
 
+/** Where the run's files are: folder, Git branch and briefs folder. */
+export function useRunLocation(runId: string, live: boolean) {
+  return useQuery({ queryKey: queryKeys.location(runId), queryFn: () => api.runLocation(runId), refetchInterval: live ? 10_000 : false });
+}
+
 /** The conversation of a run (earlier runs first). Only runs that continue another run have one. */
 export function useRunThread(runId: string, enabled: boolean) {
   return useQuery({ queryKey: queryKeys.thread(runId), queryFn: () => api.runThread(runId), enabled });
+}
+
+/** Settings from the API (local coding mode on or off, default model, limits). */
+export function useAppConfig() {
+  return useQuery({ queryKey: queryKeys.config, queryFn: api.config, staleTime: 60_000 });
+}
+
+/** The plan of a coding run (agents, briefs, steps). */
+export function usePlan(runId: string, enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.plan(runId), queryFn: () => api.plan(runId), enabled });
+}
+
+/** Command approvals that wait for the user, for all runs. Polls every 2 seconds. */
+export function usePendingApprovals(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.pendingApprovals,
+    queryFn: api.pendingApprovals,
+    enabled,
+    refetchInterval: enabled ? 2_000 : false,
+  });
 }
 
 export function useSystemStatus(options: { enabled?: boolean; refetchInterval?: number | false } = {}) {

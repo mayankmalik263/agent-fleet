@@ -8,6 +8,17 @@ FIXTURES = Path(__file__).parent / "fixtures"
 # Never let tests call a real Claude binary by accident.
 os.environ["AGENT_FLEET_CLAUDE_PATH"] = str(FIXTURES / "does-not-exist")
 
+# The user's .env may turn on local coding mode. Tests start from the safe defaults (environment variables
+# win over .env); tests for coding mode turn it on themselves.
+os.environ.update(
+    {
+        "AGENT_FLEET_LOCAL_CODING": "false",
+        "AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL": "sonnet",
+        "AGENT_FLEET_ALLOWED_SKILLS": "",
+        "AGENT_FLEET_SKILL_MAX_MB": "20",
+    }
+)
+
 
 def _clear_caches() -> None:
     from agent_fleet.core.config import get_settings

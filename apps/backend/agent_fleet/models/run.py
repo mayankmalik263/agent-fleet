@@ -44,6 +44,20 @@ class Run(Base):
     continued_from_run_id: Mapped[str | None] = mapped_column(String(36), index=True)
     # Optional: stop the run when it used this percent of the 5-hour Claude plan limit (migration 0004).
     usage_limit_pct: Mapped[int | None] = mapped_column(Integer)
+    # Optional token budget (migration 0006): the run stops when tokens_used reaches it.
+    token_budget: Mapped[int | None] = mapped_column(Integer)
+    # Tokens used by all agents of the run (input incl. cache + output), kept up to date by the runner.
+    tokens_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    # Local coding mode (migration 0005, plain ADD COLUMN). A coding run plans first, waits for the user's
+    # approval of the plan, then builds. phase: planning, plan_review, build (NULL for other runs).
+    coding_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    phase: Mapped[str | None] = mapped_column(String(16))
+    # {"summary", "steps", "revisions": [{"message", "at"}], "proposed_at"}
+    plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    git_branch: Mapped[str | None] = mapped_column(String(200))
+    # Time spent waiting for the user's command approvals. It does not count toward the run timeout.
+    paused_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    waiting_since: Mapped[datetime | None] = mapped_column(UTCDateTime())
     session_id: Mapped[str | None] = mapped_column(String(64), index=True)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
@@ -64,6 +78,11 @@ class Run(Base):
 
     # Usage as reported by the runtime. Costs from Claude Code are client-side estimates, not invoices.
     usage_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    @property
+    def quick_run(self) -> bool:
+        """A quick coding run: one session does the task, without a planning step."""
+        return bool(self.coding_mode and (self.plan_json or {}).get("quick"))
 
     @property
     def event_count(self) -> int:

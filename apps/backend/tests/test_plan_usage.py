@@ -66,7 +66,7 @@ def test_runner_stops_a_run_at_its_usage_limit(session_factory, workspace_id, mo
     with session_scope(session_factory) as s:
         from agent_fleet.models import Run
 
-        assert "usage limit: the user set a limit" in build_prompt(s.get(Run, run_id), "root", load_definitions())
+        assert "usage limit: this run stops at about" in build_prompt(s.get(Run, run_id), "root", load_definitions())
     started = time.monotonic()
     asyncio.run(claim_and_execute(make_runner(session_factory)))
     assert time.monotonic() - started < 30  # stopped, not the 60 s sleep of the fake

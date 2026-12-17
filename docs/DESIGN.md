@@ -100,6 +100,26 @@ the error and **Retry run**; when the error is about missing web access and the 
 answer; download gives one Markdown file with the task results (`lib/report.ts`). A retry is always a new
 run (`POST /runs/{id}/retry`), linked by `retry_of_run_id`.
 
+## 5c. Coding mode screens
+
+Shown only when the API reports `local_coding: true` (`GET /api/v1/config`).
+
+- **New Run.** A "Coding mode" switch. When it is on, the starting points change to coding tasks, the
+  permission policy is fixed to workspace edit, and the folder field is required. The model list has Opus;
+  the default model and agent limit come from the API.
+- **Folder field** (`features/runs/FolderField.tsx`). The check runs 400 ms after the last key press.
+  Green line: "Can access" with the reason. Red line: "Cannot access" with the reason. In coding mode it also
+  shows the Git status, "Start Git here" for a folder without Git, and a warning for uncommitted changes.
+  Recent folders show as chips.
+- **Approvals banner** (`features/approvals/ApprovalsBanner.tsx`), at the top of every page, orange. Each
+  request shows the agent, the exact command (monospace), why it asks and when it is denied, with a note
+  field and **Allow** / **Deny**. The tab title flashes "(n) Approval needed"; "Turn on notifications" asks
+  for browser notifications.
+- **Plan** (`features/report/PlanReview.tsx`) inside Panel D. While the plan waits: summary, steps, and one
+  card per agent (role, model, skills, owned files, "Read the brief", "Save this agent" for custom agents),
+  "Copy briefs into the project", **Approve and start building** and **Ask for changes**. After approval the
+  plan folds into "Show the plan". The run line shows the phase and the Git branch.
+
 ## 5b. Lanes timeline
 
 The timeline (`features/timeline/`) has one lane per agent, in hierarchy order, and one "System" lane
@@ -151,4 +171,4 @@ Modals and drawers trap keyboard focus, close with Esc and return focus. All con
   on a focused graph node does not open it.
 - Graph arrowheads use fixed hex colours (SVG attributes), not the CSS variables.
 - The message-edge pulse compares event times with the browser clock. A large clock difference hides it.
-- There are no browser end-to-end tests. Component tests run in jsdom (Vitest).
+- Browser tests (Playwright, `apps/web/e2e/`) cover 4 flows with test data; component tests run in jsdom (Vitest).

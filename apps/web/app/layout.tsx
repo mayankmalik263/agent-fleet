@@ -2,9 +2,16 @@
 import "@/styles/globals.css";
 import "@xyflow/react/dist/style.css";
 import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
 import { Suspense, type ReactNode } from "react";
 import { Sidebar } from "@/components/shell/Sidebar";
+import { ApprovalsBanner } from "@/features/approvals/ApprovalsBanner";
+import { ActiveRunBar } from "@/features/runs/ActiveRunBar";
+import { THEME_SCRIPT } from "@/hooks/useTheme";
 import { Providers } from "./providers";
+
+const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-plex", display: "swap" });
+const jetbrains = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-jetbrains", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Agent Fleet",
@@ -12,13 +19,19 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#171719",
-  colorScheme: "dark",
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0b0c0f" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f3ef" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    // The theme script sets data-theme before the first paint, so React sees a different attribute.
+    <html lang="en" className={`${plex.variable} ${jetbrains.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-bg text-fg">
         <Providers>
           <div className="flex min-h-screen flex-col md:h-screen md:flex-row md:overflow-hidden">
@@ -26,6 +39,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <Sidebar />
             </Suspense>
             <main id="main" className="flex min-w-0 flex-1 flex-col md:overflow-y-auto">
+              <ActiveRunBar />
+              <ApprovalsBanner />
               {children}
             </main>
           </div>

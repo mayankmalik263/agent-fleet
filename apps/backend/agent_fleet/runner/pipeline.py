@@ -1,0 +1,605 @@
+"""The build phase of a planned coding run: Agent Fleet runs the approved plan itself.
+
+The plan gives stages. Stages run one after another; the agents of one stage run at the same time (at most
+the run's agent limit). Each planned agent is its own short Claude Code session with only its brief, its
+model, its tools and its skills. It knows the user's task, the plan summary and the short reports of the
+agents before it; the work itself is handed over through files in the project folder.
+
+After the last stage an optional code-reviewer checks the work. When it asks for fixes, the agents that
+write files get ONE fix round and the testers check once more. Then Agent Fleet writes the final answer
+from the agents' reports. No orchestrator session waits during the build (lean swarm plan, part 2), so the
+expensive planning model is used only for the plan.
+
+Stop, the token budget and the usage limit stop every running session at once.
+"""
+
+import asyncio
+import json
+import logging
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunPhase, RunStatus, TaskStatus
+from ..core.redaction import redact_text
+from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL
+from ..database import session_scope
+from ..models import Agent, Run, Task
+from ..providers.base import ExecutionOutcome, ExecutionRequest
+from ..providers.claude_code import ClaudeCodeLocalRuntime
+from ..services import skills as skill_service
+from ..services.agents import AgentService
+from ..services.events import EventService
+from ..services.messages import MessageService
+from ..services.plans import PlanService, plan_stages, writes_files
+from ..services.runs import MAX_DESCRIPTION, RunService, is_quick
+from ..services.tasks import TaskService
+from ..services.workspace_paths import git_executable, run_folder
+from .agent_defs import load_definitions
+from .commands import scripts_snapshot
+from .event_mapper import SUBAGENT_RESULT_CHARS, StreamMapper
+from .policy import EDIT_TOOLS, READ_TOOLS, WEB_TOOLS
+from .prompt import build_agent_prompt
+
+if TYPE_CHECKING:
+    from .worker import Runner
+
+log = logging.getLogger("agent_fleet.runner.pipeline")
+
+# The lease is renewed at most this often, however many sessions run at the same time.
+LEASE_EVERY = 2.0
+REVIEWER = "code-reviewer"
+SUMMARY_REPORT_CHARS = 700
+LISTING_LINES = 150
+LISTING_SCAN_MAX = 5_000
+LISTING_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__", ".next", "dist", "build", ".agent-fleet"}
+
+
+def project_listing(root: Path, limit: int = LISTING_LINES) -> str:
+    """The project's files for the planning prompt, so the planner does not spend turns listing folders."""
+    files: list[str] = []
+    try:
+        done = subprocess.run(  # noqa: S603
+            [git_executable(), "ls-files", "--cached", "--others", "--exclude-standard"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if done.returncode == 0:
+            files = [line for line in done.stdout.splitlines() if line.strip()]
+    except (OSError, subprocess.SubprocessError):
+        files = []
+    if not files and root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if len(files) >= LISTING_SCAN_MAX:
+                break
+            if any(part in LISTING_SKIP for part in path.relative_to(root).parts):
+                continue
+            if path.is_file():
+                files.append(path.relative_to(root).as_posix())
+    if not files:
+        return "(the folder is empty)"
+    shown = files[:limit]
+    more = f"\n... and {len(files) - limit} more files" if len(files) > limit else ""
+    return "\n".join(shown) + more
+
+
+def write_scripts_snapshot(run_dir: Path, cwd: Path) -> None:
+    """The package.json scripts at the start of the build: a script that an agent changes later needs the
+    user's approval before it runs."""
+    snapshot_file = run_dir / "scripts_snapshot.json"
+    if not snapshot_file.exists():
+        snapshot_file.write_text(json.dumps(scripts_snapshot(cwd)), encoding="utf-8")
+
+
+@dataclass
+class AgentJob:
+    name: str
+    role: str
+    model: str
+    description: str
+    role_prompt: str  # the base role's instructions + the brief
+    tools: list[str]
+    skills: list[str]
+    writes: bool
+
+
+@dataclass
+class PipelineSetup:
+    run_id: str
+    root_id: str
+    cwd: Path
+    plugin: Path | None
+    mcp_path: Path
+    mcp_web_path: Path | None
+    agents_path: Path
+    jobs: dict[str, AgentJob]
+    stages: list[list[str]]
+    reviewer: AgentJob | None
+
+
+@dataclass
+class AgentResult:
+    name: str
+    success: bool
+    report: str = ""
+    error: str | None = None
+    cancelled: bool = False
+
+
+def _job_tools(fields: dict[str, Any], web_access: bool) -> list[str]:
+    tools = fields.get("tools")
+    names = list(tools) if isinstance(tools, list) else [*READ_TOOLS, *EDIT_TOOLS, *WEB_TOOLS, "Skill"]
+    if not web_access:
+        names = [t for t in names if t not in WEB_TOOLS]
+    return [t for t in names if t != "Agent"]
+
+
+def prepare_pipeline(runner: "Runner", run_id: str) -> PipelineSetup | None:
+    """Everything the build needs, or None when this run is not a planned coding build."""
+    with session_scope(runner.factory) as s:
+        run = s.get(Run, run_id)
+        if (
+            run is None
+            or run.status in RUN_TERMINAL
+            or not run.coding_mode
+            or run.phase != RunPhase.BUILD.value
+            or is_quick(run)
+        ):
+            return None
+        settings = runner.settings
+        events = EventService(s)
+        plans = PlanService(s, runner.workspace_id, EventSource.RUNNER)
+        specs = plans.specs(run.id)
+        if not specs:
+            return None
+        run_dir = settings.data_dir / "runs" / run.id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        cwd = run_folder(run.workspace_path, run.id, settings)
+        cwd.mkdir(parents=True, exist_ok=True)
+        if run.git_branch is None:
+            runner._make_branch(run, cwd, events)
+        write_scripts_snapshot(run_dir, cwd)
+
+        defs = load_definitions(coding=True)
+        plugin, problems = skill_service.build_plugin(
+            run_dir, [name for spec in specs for name in spec.skills or []], settings
+        )
+        if problems:
+            events.emit(
+                run,
+                EventType.EXECUTION_NOTICE,
+                "Some skills could not be loaded: " + "; ".join(problems)[:500],
+                source=EventSource.RUNNER,
+            )
+        jobs: dict[str, AgentJob] = {}
+        for spec in specs:
+            definition = plans.definition(spec, defs)
+            jobs[spec.name] = AgentJob(
+                name=spec.name,
+                role=spec.base_role,
+                model=spec.model,
+                description=spec.description,
+                role_prompt=definition.prompt,
+                tools=_job_tools(definition.fields, run.web_access),
+                skills=[skill_service.qualified(n) for n in spec.skills or []] if plugin else [],
+                writes=writes_files(spec),
+            )
+        reviewer = None
+        if (run.plan_json or {}).get("review", True) and REVIEWER in defs:
+            base = defs[REVIEWER]
+            reviewer = AgentJob(
+                name=REVIEWER,
+                role=REVIEWER,
+                model=base.model if base.model in ("sonnet", "haiku") else "sonnet",
+                description="Reviews the build against the task and the plan.",
+                role_prompt=base.prompt,
+                tools=_job_tools(base.fields, False),
+                skills=[],
+                writes=False,
+            )
+
+        mcp_path = run_dir / "mcp_agent.json"
+        mcp_path.write_text(json.dumps(runner.mcp_config(run, "agent", scrapling=False), indent=2), encoding="utf-8")
+        mcp_web_path = None
+        if run.web_access:
+            mcp_web_path = run_dir / "mcp_agent_web.json"
+            mcp_web_path.write_text(
+                json.dumps(runner.mcp_config(run, "agent", scrapling=True), indent=2), encoding="utf-8"
+            )
+        agents_path = run_dir / "agents_none.json"
+        agents_path.write_text("{}", encoding="utf-8")  # no subagents in a pipeline session
+
+        root_id = run.root_agent_id
+        if root_id is None:
+            root_id = (
+                AgentService(s, runner.workspace_id, EventSource.RUNNER)
+                .register(
+                    run.id,
+                    "orchestrator",
+                    "orchestrator",
+                    run.orchestrator_model,
+                    None,
+                    status=AgentStatus.RUNNING,
+                    external_ref="root",
+                    idempotency_key="runner:root-agent",
+                )
+                .id
+            )
+        stages = plan_stages(run, specs)
+        if run.status == RunStatus.PLANNING:
+            RunService(s, runner.workspace_id, EventSource.RUNNER).transition(
+                run, RunStatus.RUNNING, "Agent Fleet runs the approved plan"
+            )
+        events.emit(
+            run,
+            EventType.EXECUTION_NOTICE,
+            f"Agent Fleet runs the plan: {len(specs)} agents in {len(stages)} stages"
+            + (", then the code-reviewer" if reviewer else ""),
+            source=EventSource.RUNNER,
+            agent_id=root_id,
+            payload={"stages": stages, "review": reviewer is not None},
+            idempotency_key="pipeline:start",
+        )
+        return PipelineSetup(
+            run_id=run.id,
+            root_id=root_id,
+            cwd=cwd,
+            plugin=plugin,
+            mcp_path=mcp_path,
+            mcp_web_path=mcp_web_path,
+            agents_path=agents_path,
+            jobs=jobs,
+            stages=stages,
+            reviewer=reviewer,
+        )
+
+
+def needs_fix(report: str) -> bool:
+    """True when the code-reviewer's verdict asks for fixes ("Verdict: fix 1, 2 first.")."""
+    return "verdict: fix" in report.lower()
+
+
+class BuildPipeline:
+    def __init__(self, runner: "Runner", setup: PipelineSetup, command: list[str]):
+        self.runner = runner
+        self.setup = setup
+        self.command = command
+        self.run_id = setup.run_id
+        # One stream message at a time across the parallel sessions: they all write the same run row.
+        self.lock = asyncio.Lock()
+        self.mappers: list[StreamMapper] = []
+        self.stop_reason: str | None = None
+        self.lost = False
+        self._lease_at = 0.0
+        self._lease_ok = True
+        self.reports: list[tuple[str, str]] = []
+        self.results: list[AgentResult] = []
+        self.review: AgentResult | None = None
+        self.fixed = False
+
+    # ------------------------------------------------------------------ flow
+    async def run(self) -> None:
+        try:
+            ok = True
+            for stage in self.setup.stages:
+                ok = await self._stage([self.setup.jobs[name] for name in stage])
+                if not ok:
+                    break
+            if ok and self.setup.reviewer is not None:
+                await self._stage([self.setup.reviewer], review=True)
+                if self.review and self.review.success and needs_fix(self.review.report):
+                    await self._fix_round(self.review.report)
+        finally:
+            await asyncio.to_thread(self._finish)
+
+    async def _stage(self, jobs: list[AgentJob], *, review: bool = False, extra: str = "", suffix: str = "") -> bool:
+        if self._stopped():
+            return False
+        limit = asyncio.Semaphore(self._max_parallel())
+        reports = list(self.reports)  # agents of one stage see the same earlier reports
+
+        async def one(job: AgentJob) -> AgentResult:
+            async with limit:
+                return await self._session(job, reports, extra, suffix)
+
+        results = await asyncio.gather(*(one(job) for job in jobs))
+        for result in results:
+            self.results.append(result)
+            if result.success:
+                self.reports.append((result.name, result.report))
+            if review:
+                self.review = result
+        return all(r.success for r in results) and not self._stopped()
+
+    async def _fix_round(self, review_report: str) -> None:
+        writers = [job for job in self.setup.jobs.values() if job.writes]
+        testers = [job for job in self.setup.jobs.values() if job.role == "tester"]
+        if not writers:
+            return
+        self.fixed = True
+        text = review_report.strip()[:6_000]
+        fix = (
+            'FIX ROUND: the code-reviewer checked the build and asks for fixes. Fix only its "Must fix" '
+            "findings that concern YOUR files, with the smallest change, and run the checks of your brief again. "
+            f"Change nothing else. This is the only fix round.\n\nTHE REVIEW\n{text}\n\n"
+        )
+        if not await self._stage(writers, extra=fix, suffix="fix"):
+            return
+        if testers:
+            again = (
+                "CHECK AGAIN: the coders fixed the review findings. Run your checks again and report the real "
+                "results.\n\n"
+            )
+            await self._stage(testers, extra=again, suffix="recheck")
+
+    # ------------------------------------------------------------------ one agent
+    async def _session(self, job: AgentJob, reports: list[tuple[str, str]], extra: str, suffix: str) -> AgentResult:
+        label = f"{job.name}-{suffix}" if suffix else job.name
+        if self._stopped():
+            return AgentResult(label, False, cancelled=True)
+        started = await asyncio.to_thread(self._start_agent, job, label, reports, extra)
+        if started is None:
+            return AgentResult(label, False, cancelled=True)
+        agent_id, task_id, prompt = started
+        web = bool(set(job.tools) & set(WEB_TOOLS)) and self.setup.mcp_web_path is not None
+        request = ExecutionRequest(
+            run_id=self.run_id,
+            workspace_id=self.runner.workspace_id,
+            prompt=prompt,
+            cwd=self.setup.cwd,
+            model=job.model,
+            permission_policy=self._policy(),
+            mcp_config_path=self.setup.mcp_web_path if web and self.setup.mcp_web_path else self.setup.mcp_path,
+            agents_path=self.setup.agents_path,
+            timeout_seconds=self.runner.settings.run_timeout_seconds,
+            max_concurrent_agents=1,
+            web_access=web,
+            coding_build=True,
+            plugin_dir=self.setup.plugin if job.skills else None,
+            # The agent reads its skills' reference files (for example website-craft/references) there.
+            add_dirs=[self.setup.plugin] if job.skills and self.setup.plugin else [],
+            tools=job.tools,
+            paused_seconds=lambda: self.runner._paused.get(self.run_id, 0.0),
+        )
+        mapper = StreamMapper(
+            self.runner.factory, self.runner.workspace_id, self.run_id, agent_id, {}, agent_session=True
+        )
+        self.mappers.append(mapper)
+        runtime = ClaudeCodeLocalRuntime(self.command, self.runner.settings, on_parse_issue=mapper.note_parse_issue)
+
+        async def on_message(message: dict[str, Any]) -> None:
+            async with self.lock:
+                await asyncio.to_thread(mapper.handle, message)
+
+        try:
+            outcome = await runtime.execute(request, on_message=on_message, keep_going=self._keep_going)
+        except OSError as exc:
+            outcome = ExecutionOutcome(exit_code=None, success=False, error=f"Claude Code could not start: {exc}")
+        result = self._result(label, outcome, mapper)
+        await asyncio.to_thread(self._end_agent, agent_id, task_id, result, outcome, mapper)
+        return result
+
+    def _result(self, label: str, outcome: ExecutionOutcome, mapper: StreamMapper) -> AgentResult:
+        from .worker import explain_failure  # the worker imports this module
+
+        report = (outcome.result_text or "").strip()
+        if outcome.success:
+            return AgentResult(label, True, report=report or f"{label} finished without a written report.")
+        return AgentResult(
+            label,
+            False,
+            report=report,
+            error=mapper.state.usage_limit_reached or explain_failure(outcome, mapper.state.api_errors),
+            cancelled=outcome.cancelled,
+        )
+
+    def _start_agent(
+        self, job: AgentJob, label: str, reports: list[tuple[str, str]], extra: str
+    ) -> tuple[str, str, str] | None:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id, populate_existing=True)
+            if run is None or run.status in RUN_TERMINAL:
+                return None
+            prompt = build_agent_prompt(run, label, job.role_prompt, job.skills, reports, extra)
+            agent = AgentService(s, self.runner.workspace_id, EventSource.RUNNER).register(
+                run.id,
+                label,
+                job.role,
+                job.model,
+                self.setup.root_id,
+                status=AgentStatus.RUNNING,
+                external_ref=f"pipeline:{label}",
+                enforce_capacity=False,
+                idempotency_key=f"pipeline:{label}:agent",
+            )
+            tasks = TaskService(s, self.runner.workspace_id, EventSource.RUNNER)
+            title = (f"Fix round: {job.description}" if extra else job.description)[:200]
+            task = tasks.create(
+                run.id,
+                title,
+                redact_text(extra + job.role_prompt, 4_000),
+                agent.id,
+                created_by_agent_id=self.setup.root_id,
+            )
+            tasks.update_status(run.id, task.id, TaskStatus.IN_PROGRESS)
+            MessageService(s, self.runner.workspace_id, EventSource.RUNNER).send(
+                run.id,
+                self.setup.root_id,
+                f"Started: {title}\n\n{redact_text(extra or job.role_prompt[-1_500:], 1_500)}",
+                message_type=MessageType.INSTRUCTION,
+                receiver_agent_id=agent.id,
+                task_id=task.id,
+                idempotency_key=f"pipeline:{label}:instruction",
+            )
+            return agent.id, task.id, prompt
+
+    def _end_agent(
+        self, agent_id: str, task_id: str, result: AgentResult, outcome: ExecutionOutcome, mapper: StreamMapper
+    ) -> None:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id, populate_existing=True)
+            if run is None:
+                return
+            EventService(s).emit(
+                run,
+                EventType.EXECUTION_SESSION_ENDED,
+                f"{result.name}: Claude Code session ended (exit code {outcome.exit_code})",
+                source=EventSource.RUNNER,
+                agent_id=agent_id,
+                payload={
+                    "exit_code": outcome.exit_code,
+                    "timed_out": outcome.timed_out,
+                    "cancelled": outcome.cancelled,
+                    "parse_issues": mapper.state.parse_issues,
+                    "unknown_message_types": mapper.state.unknown_types,
+                },
+            )
+            if run.status in RUN_TERMINAL:
+                return
+            agent = s.get(Agent, agent_id)
+            if agent is not None and agent.status not in AGENT_TERMINAL:
+                AgentService(s, self.runner.workspace_id, EventSource.RUNNER).update_status(
+                    run.id,
+                    agent_id,
+                    AgentStatus.COMPLETED if result.success else AgentStatus.FAILED,
+                    message=f"{result.name} {'finished' if result.success else 'failed'}",
+                    idempotency_key=f"pipeline:{result.name}:agent-end",
+                )
+            tasks = TaskService(s, self.runner.workspace_id, EventSource.RUNNER)
+            task = s.get(Task, task_id)
+            report = redact_text(result.report, SUBAGENT_RESULT_CHARS) if result.report else ""
+            if task is not None and result.success:
+                tasks.submit_result(run.id, task_id, agent_id, report)
+                MessageService(s, self.runner.workspace_id, EventSource.RUNNER).send(
+                    run.id,
+                    agent_id,
+                    report,
+                    message_type=MessageType.RESULT,
+                    receiver_agent_id=self.setup.root_id,
+                    idempotency_key=f"pipeline:{result.name}:result",
+                )
+            elif task is not None:
+                tasks.update_status(run.id, task_id, TaskStatus.FAILED, error_message=(result.error or "")[:1_000])
+
+    # ------------------------------------------------------------------ stop checks
+    def _stopped(self) -> bool:
+        if self.stop_reason or self.lost:
+            return True
+        for mapper in self.mappers:
+            if mapper.state.usage_limit_reached:
+                self.stop_reason = mapper.state.usage_limit_reached
+                return True
+        return False
+
+    async def _keep_going(self) -> bool:
+        """Polled by every running session. Any session that reaches the budget stops all of them."""
+        if self._stopped():
+            return False
+        now = time.monotonic()
+        if now - self._lease_at >= LEASE_EVERY:
+            self._lease_at = now
+            self._lease_ok = await asyncio.to_thread(self.runner._keep_going, self.run_id)
+            if not self._lease_ok:
+                self.lost = True
+        return self._lease_ok and not self._stopped()
+
+    def _max_parallel(self) -> int:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id)
+            return max(1, run.max_concurrent_agents if run else 1)
+
+    def _policy(self) -> Any:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id)
+            assert run is not None
+            return run.permission_policy
+
+    # ------------------------------------------------------------------ the end
+    def _finish(self) -> None:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id, populate_existing=True)
+            if run is None:
+                return
+            events = EventService(s)
+            if run.runner_device_id != self.runner.runner_id:
+                events.emit(
+                    run,
+                    EventType.EXECUTION_NOTICE,
+                    "A previous runner attempt ended after it lost the run",
+                    source=EventSource.RUNNER,
+                    payload={"runner_id": self.runner.runner_id},
+                )
+                return
+            service = RunService(s, self.runner.workspace_id, EventSource.RUNNER)
+            if run.status not in RUN_TERMINAL:
+                failed = next((r for r in self.results if not r.success), None)
+                if self.stop_reason:
+                    run.error_message = self.stop_reason
+                    service.fail(run.id, self.stop_reason)
+                elif failed is not None:
+                    reason = (
+                        f"The agent {failed.name} failed: {failed.error or 'no reason given'} "
+                        "The work of the agents before it stays in the project folder. Retry the run to plan again."
+                    )
+                    run.error_message = reason
+                    service.fail(run.id, reason)
+                else:
+                    service.complete(run.id, self._summary(run))
+            run.lease_expires_at = None
+            events.emit(
+                run,
+                EventType.RUNNER_DISCONNECTED,
+                "Runner finished the run",
+                source=EventSource.RUNNER,
+                payload={"runner_id": self.runner.runner_id},
+            )
+
+    def _summary(self, run: Run) -> str:
+        """The final answer, written by Agent Fleet from the agents' reports (no model call)."""
+        lines = ["The build is done. Here is what each agent reported.", ""]
+        for result in self.results:
+            text = result.report.strip()
+            if len(text) > SUMMARY_REPORT_CHARS:
+                text = text[:SUMMARY_REPORT_CHARS].rstrip() + " …"
+            text = text.replace("\n", "\n  ")
+            lines.append(f"- **{result.name}**: {text}")
+        if self.review is not None:
+            verdict = next(
+                (ln.strip() for ln in reversed(self.review.report.splitlines()) if "verdict" in ln.lower()), ""
+            )
+            lines += ["", f"Review: {verdict or 'see the code-reviewer report above.'}"]
+            if self.fixed:
+                lines.append("The coders fixed the review findings in one fix round.")
+        changed = self._changed_files()
+        if changed:
+            lines += ["", "Changed files:", *[f"- `{f}`" for f in changed[:30]]]
+            if len(changed) > 30:
+                lines.append(f"- … and {len(changed) - 30} more")
+        lines.append("")
+        if run.git_branch:
+            lines.append(
+                f"The changes are on the Git branch `{run.git_branch}` and are not committed. Check them, then "
+                "commit with `git add -A` and `git commit`."
+            )
+        else:
+            lines.append("The folder is not a Git repository, so the changes are not on a branch.")
+        return redact_text("\n".join(lines), MAX_DESCRIPTION - 100)
+
+    def _changed_files(self) -> list[str]:
+        try:
+            done = subprocess.run(  # noqa: S603
+                [git_executable(), "status", "--porcelain", "--untracked-files=all"],
+                cwd=self.setup.cwd,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if done.returncode != 0:
+            return []
+        return [line[3:].strip() for line in done.stdout.splitlines() if len(line) > 3]

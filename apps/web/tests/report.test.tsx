@@ -129,6 +129,31 @@ describe("Final Answer (Panel D)", () => {
     expect(link.getAttribute("href")).toContain(`/api/v1/runs/${RUN_ID}/files/content?path=downloads%2Fbrats_sample.csv`);
   });
 
+  it("says where the files are, opens the folder and shows tokens per agent", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({
+      [`GET /api/v1/runs/${RUN_ID}/location`]: {
+        folder: "D:\\Projects\\app",
+        own_folder: false,
+        git_branch: "agent-fleet/abcd1234",
+        briefs_folder: "D:\\af\\data\\runs\\x\\briefs",
+      },
+      [`POST /api/v1/runs/${RUN_ID}/open-folder`]: () => ({ status: 200, body: null }),
+    });
+    const run = makeRun({ status: "completed", source: "dashboard", final_summary: "Done.", completed_at: "2026-12-01T16:01:00Z" });
+    renderWithClient(<ReportPanel run={run} tasks={[]} agents={agents} runEnded />);
+    const box = await screen.findByLabelText("Where your files are");
+    expect(within(box).getByText("Project folder")).toBeInTheDocument();
+    expect(within(box).getByText("D:\\Projects\\app")).toBeInTheDocument();
+    expect(within(box).getByText("agent-fleet/abcd1234")).toBeInTheDocument();
+    await user.click(within(box).getByRole("button", { name: /Open briefs/ }));
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url, init]) => String(url).includes("/open-folder") && String(init?.body).includes("briefs"))).toBe(true),
+    );
+    const tokens = screen.getByLabelText("Tokens per agent");
+    expect(within(tokens).getByRole("cell", { name: "orchestrator" })).toBeInTheDocument();
+  });
+
   it("sends a follow-up and opens the new run", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({
@@ -168,7 +193,7 @@ describe("Final Answer (Panel D)", () => {
       error_message: "Stopped at your usage limit: this run used about 12% of your 5-hour Claude limit (limit: 10%).",
     });
     renderWithClient(<ReportPanel run={run} tasks={[]} agents={agents} runEnded />);
-    await user.click(screen.getByRole("button", { name: "Retry without the limit" }));
+    await user.click(screen.getByRole("button", { name: "Retry without the limit or budget" }));
     const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/retry"));
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({ remove_usage_limit: true });
   });

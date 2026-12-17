@@ -24,19 +24,21 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunStatus
+from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunStatus, TaskStatus
 from ..core.redaction import redact_text, sanitize
-from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL
+from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL, TASK_TERMINAL
 from ..core.time import utcnow
 from ..database import session_scope
-from ..models import Agent, Run
+from ..models import Agent, Run, Task
 from ..repositories import scoped
 from ..services.agents import AgentService, safe_name
 from ..services.events import EventService
 from ..services.messages import MessageService
 from ..services.runs import RunService
+from ..services.tasks import TaskService
 from .plan_usage import update_plan_usage
 
 log = logging.getLogger(__name__)
@@ -89,6 +91,52 @@ def _summarize_input(tool: str, data: Any) -> str:
     return f"arguments: {keys}" if keys else ""
 
 
+FILE_EDIT_TOOLS = {"Edit", "MultiEdit", "Write"}
+PREVIEW_LINES = 8
+PREVIEW_LINE_CHARS = 160
+
+
+def _lines(text: Any) -> list[str]:
+    return text.splitlines() if isinstance(text, str) and text else []
+
+
+def _file_change(tool: str, data: Any) -> dict[str, Any] | None:
+    """A small summary of a file edit for the dashboard's "Files changing" panel.
+
+    Counts the lines that the edit removes and adds, and keeps a short, redacted preview.
+    It never stores the whole file."""
+    if tool not in FILE_EDIT_TOOLS or not isinstance(data, dict):
+        return None
+    path = data.get("file_path")
+    if not isinstance(path, str) or not path:
+        return None
+    pairs: list[tuple[list[str], list[str]]] = []
+    if tool == "Write":
+        pairs.append(([], _lines(data.get("content"))))
+    elif tool == "Edit":
+        pairs.append((_lines(data.get("old_string")), _lines(data.get("new_string"))))
+    else:
+        for edit in data.get("edits") or []:
+            if isinstance(edit, dict):
+                pairs.append((_lines(edit.get("old_string")), _lines(edit.get("new_string"))))
+    removed = sum(len(old) for old, _ in pairs)
+    added = sum(len(new) for _, new in pairs)
+    preview: list[dict[str, str]] = []
+    for old, new in pairs:
+        for kind, lines in (("del", old), ("add", new)):
+            for line in lines:
+                if len(preview) >= PREVIEW_LINES:
+                    break
+                preview.append({"kind": kind, "text": redact_text(line, PREVIEW_LINE_CHARS)})
+    return {
+        "path": redact_text(path, 300),
+        "added": added,
+        "removed": removed,
+        "new_file": tool == "Write",
+        "preview": preview,
+    }
+
+
 def _result_text(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -131,6 +179,34 @@ def _is_async_launch(content: Any) -> bool:
     return _result_text(content).lstrip().startswith(ASYNC_LAUNCH_PREFIX)
 
 
+def _add_numbers(old: Any, new: Any) -> Any:
+    """Add two usage values: numbers add up, dicts add key by key, anything else takes the new value."""
+    if isinstance(old, bool) or isinstance(new, bool):
+        return new
+    if isinstance(old, int | float) and isinstance(new, int | float):
+        return old + new
+    if isinstance(old, dict) and isinstance(new, dict):
+        merged = dict(old)
+        for key, value in new.items():
+            merged[key] = _add_numbers(old[key], value) if key in old else value
+        return merged
+    return new if new is not None else old
+
+
+def add_usage(current: dict[str, Any] | None, report: dict[str, Any]) -> dict[str, Any]:
+    """The run's usage report after one more pipeline session: usage, model usage, turns, time and the
+    estimated cost add up. The plan usage stays the run's own value."""
+    current = current or {}
+    total = dict(report)
+    for key in ("usage", "model_usage", "num_turns", "duration_ms", "duration_api_ms", "estimated_cost_usd"):
+        if current.get(key) is not None:
+            total[key] = _add_numbers(current[key], report.get(key))
+    total["plan_usage"] = current.get("plan_usage", report.get("plan_usage"))
+    earlier = current.get("sessions") or (1 if current.get("usage") else 0)  # the planning session
+    total["sessions"] = int(earlier) + 1
+    return total
+
+
 class StreamMapper:
     def __init__(
         self,
@@ -139,7 +215,12 @@ class StreamMapper:
         run_id: str,
         root_agent_id: str,
         agent_models: dict[str, str] | None = None,
+        *,
+        agent_session: bool = False,
     ):
+        # agent_session: one planned agent of the build pipeline runs in this session. It keeps the run's
+        # session id, and its usage report adds to the run's totals instead of replacing them.
+        self.agent_session = agent_session
         self.factory = factory
         self.workspace_id = workspace_id
         self.run_id = run_id
@@ -148,6 +229,7 @@ class StreamMapper:
         self.state = StreamState()
         self.tool_uses: dict[str, tuple[str, str]] = {}  # tool_use_id -> (tool name, agent id)
         self.delegations: dict[str, str] = {}  # Agent tool_use_id -> subagent agent id
+        self.delegation_tasks: dict[str, str] = {}  # Agent tool_use_id -> task id
         self.usage: dict[str, dict[str, tuple[int, int]]] = {}  # agent id -> message id -> (input, output)
 
     # ------------------------------------------------------------------ entry point
@@ -197,7 +279,8 @@ class StreamMapper:
             session_id = message.get("session_id")
             if isinstance(session_id, str):
                 self.state.session_id = session_id
-                run.session_id = session_id[:64]
+                if not self.agent_session:
+                    run.session_id = session_id[:64]
             servers = [
                 {"name": str(s.get("name"))[:80], "status": str(s.get("status"))[:40]}
                 for s in message.get("mcp_servers", [])
@@ -304,14 +387,61 @@ class StreamMapper:
             return int(value) if isinstance(value, int | float) and value >= 0 else 0
 
         # Input counts prompt tokens including cache reads and writes. One API message can arrive as several
-        # stream messages with the same id, so the latest value per message id is kept, not summed.
+        # stream messages with the same id, so one value per message id is kept, not summed. The early
+        # messages carry a small, partial output count, so the highest value seen wins.
         per_agent = self.usage.setdefault(agent.id, {})
+        seen_in, seen_out = per_agent.get(msg_id, (0, 0))
         per_agent[msg_id] = (
-            num("input_tokens") + num("cache_creation_input_tokens") + num("cache_read_input_tokens"),
-            num("output_tokens"),
+            max(seen_in, num("input_tokens") + num("cache_creation_input_tokens") + num("cache_read_input_tokens")),
+            max(seen_out, num("output_tokens")),
         )
         agent.input_tokens = sum(v[0] for v in per_agent.values())
         agent.output_tokens = sum(v[1] for v in per_agent.values())
+        self._token_total(session, agent.run_id)
+
+    def _exact_usage(self, session: Session, usage: dict[str, Any]) -> None:
+        """A session without subagents: all of its final usage belongs to its one agent. The stream's
+        per-message output counts are often partial (run e64fabae: 188 in the stream, 1,964 in the result),
+        so the exact final values replace them when they are higher."""
+        agent = session.get(Agent, self.root_agent_id)
+        if agent is None:
+            return
+
+        def num(key: str) -> int:
+            value = usage.get(key)
+            return int(value) if isinstance(value, int | float) and value >= 0 else 0
+
+        total_in = num("input_tokens") + num("cache_creation_input_tokens") + num("cache_read_input_tokens")
+        agent.input_tokens = max(agent.input_tokens or 0, total_in)
+        agent.output_tokens = max(agent.output_tokens or 0, num("output_tokens"))
+        self._token_total(session, agent.run_id)
+
+    def _token_total(self, session: Session, run_id: str) -> None:
+        """Keep run.tokens_used up to date, and stop the run at its token budget (like the usage limit)."""
+        run = session.get(Run, run_id)
+        if run is None:
+            return
+        total = session.execute(
+            select(
+                func.coalesce(func.sum(func.coalesce(Agent.input_tokens, 0) + func.coalesce(Agent.output_tokens, 0)), 0)
+            ).where(Agent.run_id == run_id)
+        ).scalar_one()
+        run.tokens_used = int(total)
+        budget = run.token_budget
+        if budget and run.tokens_used >= budget and self.state.usage_limit_reached is None:
+            self.state.usage_limit_reached = (
+                f"Stopped at your token budget: this run used {run.tokens_used:,} tokens (budget: {budget:,}). "
+                "Retry it with a higher budget to finish the work."
+            )
+            self._events(session).emit(
+                run,
+                EventType.EXECUTION_NOTICE,
+                self.state.usage_limit_reached,
+                source=EventSource.RUNNER,
+                agent_id=self.root_agent_id,
+                payload={"token_budget": budget, "tokens_used": run.tokens_used},
+                idempotency_key="runner:token-budget-reached",
+            )
 
     def _tool_use(self, session: Session, run: Run, owner: Agent | None, block: dict[str, Any]) -> None:
         tool_use_id = block.get("id")
@@ -322,6 +452,14 @@ class StreamMapper:
         self.tool_uses[tool_use_id] = (name, owner.id)
         owner.tool_call_count = (owner.tool_call_count or 0) + 1
         events = self._events(session)
+        payload: dict[str, Any] = {
+            "tool_name": name,
+            "tool_use_id": tool_use_id,
+            "input_summary": _summarize_input(name, data),
+        }
+        change = _file_change(name, data)
+        if change is not None:
+            payload["file_change"] = change
         events.emit(
             run,
             EventType.TOOL_STARTED,
@@ -329,7 +467,7 @@ class StreamMapper:
             source=EventSource.RUNNER,
             agent_id=owner.id,
             parent_agent_id=owner.parent_agent_id,
-            payload={"tool_name": name, "tool_use_id": tool_use_id, "input_summary": _summarize_input(name, data)},
+            payload=payload,
             idempotency_key=f"stream:tool:{tool_use_id}:start",
         )
         if name in DELEGATION_TOOLS and run.status not in RUN_TERMINAL:
@@ -381,6 +519,20 @@ class StreamMapper:
                 scoped.get_task(session, self.workspace_id, task_id, run.id)
         except Exception:
             task_id = None
+        if task_id is None and tool_use_id not in self.delegation_tasks:
+            # The runner records the task itself: the agents do not spend model calls on bookkeeping.
+            tasks = TaskService(session, self.workspace_id, EventSource.RUNNER)
+            task = tasks.create(
+                run.id,
+                (description or subagent_type)[:200],
+                redact_text(prompt, 4_000) or description or subagent_type,
+                agent.id,
+                created_by_agent_id=owner.id,
+            )
+            tasks.update_status(run.id, task.id, TaskStatus.IN_PROGRESS)
+            task_id = task.id
+        if task_id:
+            self.delegation_tasks[tool_use_id] = task_id
         MessageService(session, self.workspace_id, EventSource.RUNNER).send(
             run.id,
             owner.id,
@@ -418,7 +570,12 @@ class StreamMapper:
                 idempotency_key=f"stream:tool:{tool_use_id}:end",
             )
             sub_id = self.delegations.get(tool_use_id)
-            if sub_id and run.status not in RUN_TERMINAL:
+            if sub_id and run.status in RUN_TERMINAL and not _is_async_launch(block.get("content")):
+                # The orchestrator completed the run before the runner read this result from the stream:
+                # still keep the subagent's answer as its task result.
+                report = clean_subagent_result(_result_text(block.get("content")))
+                self._late_task_result(session, tool_use_id, failed, redact_text(report, SUBAGENT_RESULT_CHARS))
+            elif sub_id:
                 sub = session.get(Agent, sub_id)
                 if not failed and _is_async_launch(block.get("content")):
                     # A background subagent: the tool returned before the work. The agent keeps running;
@@ -434,6 +591,7 @@ class StreamMapper:
                         message=f"{sub.name} {'failed' if failed else 'finished'}",
                         idempotency_key=f"stream:tool:{tool_use_id}:agent-end",
                     )
+                self._finish_task(session, run, tool_use_id, sub, failed, full)
                 if sub is not None and full:
                     MessageService(session, self.workspace_id, EventSource.RUNNER).send(
                         run.id,
@@ -443,6 +601,33 @@ class StreamMapper:
                         receiver_agent_id=agent_id,
                         idempotency_key=f"stream:tool:{tool_use_id}:result",
                     )
+
+    def _late_task_result(self, session: Session, tool_use_id: str, failed: bool, report: str) -> None:
+        task_id = self.delegation_tasks.get(tool_use_id)
+        task = session.get(Task, task_id) if task_id else None
+        if task is None or task.status in TASK_TERMINAL:
+            return
+        now = utcnow()
+        task.status = TaskStatus.FAILED if failed else TaskStatus.COMPLETED
+        task.completed_at = now
+        if not failed:
+            task.result_summary = report or "The agent finished without a written report."
+            task.progress_percentage = 100
+
+    def _finish_task(
+        self, session: Session, run: Run, tool_use_id: str, agent: Agent | None, failed: bool, report: str
+    ) -> None:
+        """Close the delegated task with the subagent's final answer as its result."""
+        task_id = self.delegation_tasks.get(tool_use_id)
+        task = session.get(Task, task_id) if task_id else None
+        if task is None or agent is None or task.status in TASK_TERMINAL:
+            return
+        tasks = TaskService(session, self.workspace_id, EventSource.RUNNER)
+        if failed:
+            tasks.update_status(run.id, task.id, TaskStatus.FAILED)
+            return
+        summary = report or f"{agent.name} finished without a written report."
+        tasks.submit_result(run.id, task.id, agent.id, summary)
 
     # ------------------------------------------------------------------ plan usage
     def _plan_usage(self, session: Session, run: Run, message: dict[str, Any]) -> None:
@@ -491,7 +676,11 @@ class StreamMapper:
             "subtype": message.get("subtype"),
             "plan_usage": (run.usage_json or {}).get("plan_usage"),
         }
+        if self.agent_session:
+            report = add_usage(run.usage_json, report)
         run.usage_json = report
+        if usage and not self.delegations:
+            self._exact_usage(session, usage)
         events = self._events(session)
         events.emit(
             run,

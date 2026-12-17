@@ -13,7 +13,9 @@ class ResizeObserverMock {
     this.callback = callback;
   }
   observe(target: Element) {
-    setTimeout(() => this.callback([{ target } as ResizeObserverEntry], this as unknown as ResizeObserver), 0);
+    // A fixed size, as a desktop panel has (the graph waits for a real width before it draws).
+    const contentRect = { width: 800, height: 600 } as DOMRectReadOnly;
+    setTimeout(() => this.callback([{ target, contentRect } as ResizeObserverEntry], this as unknown as ResizeObserver), 0);
   }
   unobserve() {}
   disconnect() {}

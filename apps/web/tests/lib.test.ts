@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api";
 import { categorizeEvent, eventLink, mergeEvents, parseEventFrame } from "@/lib/events";
 import { durationMs, formatDuration, formatTokens, initials, toMs } from "@/lib/format";
-import { buildGraph, taskStatsByAgent } from "@/lib/graph";
+import { buildGraph, cardsPerRow, taskStatsByAgent } from "@/lib/graph";
 import { hierarchicalLayout, hierarchyOrder } from "@/lib/layout";
 import { applyEvents } from "@/lib/liveState";
 import { countByFilter, filterTasks } from "@/lib/taskFilters";
@@ -56,6 +56,32 @@ describe("hierarchicalLayout", () => {
     expect(Object.keys(first).sort()).toEqual(["o", "x", "y"]);
     expect(hierarchicalLayout(items, opts)).toEqual(first);
     expect(hierarchyOrder(items)).toHaveLength(3);
+  });
+
+  it("wraps a wide team of leaf agents into rows of maxPerRow", () => {
+    const items = [{ id: "r", parentId: null }, ...["a", "b", "c", "d", "e"].map((id) => ({ id, parentId: "r" }))];
+    const pos = hierarchicalLayout(items, { ...opts, maxPerRow: 2, rowGap: 15 });
+    // Rows of 2, 2 and 1, each one card height plus the row gap below the one before.
+    expect(["a", "b", "c", "d", "e"].map((id) => pos[id].y)).toEqual([70, 70, 135, 135, 200]);
+    // Each row is centred under the parent, and no two cards in a row overlap.
+    expect(pos.r.x + 50).toBe((pos.a.x + 50 + pos.b.x + 50) / 2);
+    expect(pos.e.x).toBe(pos.r.x);
+    expect(pos.b.x - pos.a.x).toBe(110);
+    // Without a limit, all five stay in one row.
+    const flat = hierarchicalLayout(items, opts);
+    expect(new Set(["a", "b", "c", "d", "e"].map((id) => flat[id].y)).size).toBe(1);
+  });
+
+  it("does not wrap children that lead their own team", () => {
+    const items = [
+      { id: "r", parentId: null },
+      { id: "a", parentId: "r" },
+      { id: "b", parentId: "r" },
+      { id: "c", parentId: "r" },
+      { id: "a1", parentId: "a" },
+    ];
+    const pos = hierarchicalLayout(items, { ...opts, maxPerRow: 2 });
+    expect(new Set(["a", "b", "c"].map((id) => pos[id].y)).size).toBe(1);
   });
 
   it("re-layouts when an agent is added", () => {
@@ -205,22 +231,54 @@ describe("formatters", () => {
 });
 
 describe("graph and task helpers", () => {
+  it("fits more agent cards per row in a wider panel, never fewer than 2", () => {
+    expect(cardsPerRow(420, true)).toBe(2);
+    expect(cardsPerRow(800, false)).toBe(3);
+    expect(cardsPerRow(1400, false)).toBeGreaterThanOrEqual(5);
+    expect(cardsPerRow(100, false)).toBe(2);
+  });
+
   it("counts completed tasks per agent and finds real progress", () => {
     const stats = taskStatsByAgent(agents, tasks);
     expect(stats.get("a-res")).toMatchObject({ total: 2, completed: 1, currentProgress: 40 });
     expect(stats.get("a-orch")).toMatchObject({ total: 0, completed: 0, currentProgress: null });
   });
 
-  it("builds delegation edges parent to child and dims unrelated nodes", () => {
+  it("builds the formation: delegation lines, dimmed unrelated nodes, planned agents and the final answer", () => {
     const graph = buildGraph({ agents, tasks, events, selectedAgentId: "a-res", search: "", runEnded: false });
     expect(graph.nodes).toHaveLength(3);
     expect(graph.edges.filter((e) => e.id.startsWith("d:")).map((e) => [e.source, e.target])).toEqual([
       ["a-orch", "a-res"],
       ["a-orch", "a-rev"],
     ]);
-    expect(graph.edges.some((e) => e.id === "m:a-orch:a-res")).toBe(true);
-    expect(graph.nodes.find((n) => n.id === "a-rev")?.data.dimmed).toBe(true);
-    expect(graph.nodes.find((n) => n.id === "a-orch")?.data.dimmed).toBe(false);
+    // A message between parent and child rides on their delegation line; no second line.
+    expect(graph.edges.some((e) => e.id === "m:a-orch:a-res")).toBe(false);
+    const data = (id: string) => graph.nodes.find((n) => n.id === id)?.data as { dimmed: boolean };
+    expect(data("a-rev").dimmed).toBe(true);
+    expect(data("a-orch").dimmed).toBe(false);
+
+    const planned = buildGraph({
+      agents,
+      tasks,
+      events,
+      selectedAgentId: null,
+      search: "",
+      runEnded: true,
+      planned: [{ name: "tester", description: "Run all tests" }],
+      final: { label: "Final answer", detail: null, fresh: false },
+    });
+    expect(planned.nodes.map((n) => n.type)).toEqual(["agent", "agent", "agent", "planned", "final"]);
+    // Every agent without children leads to the final answer.
+    expect(planned.edges.filter((e) => e.target === "final").map((e) => e.source).sort()).toEqual(["a-res", "a-rev"]);
+    // No pulses once the run ended.
+    expect(planned.edges.some((e) => e.data?.active)).toBe(false);
+  });
+
+  it("marks agents that wait for an approval and stops the pulses", () => {
+    const graph = buildGraph({ agents, tasks, events, selectedAgentId: null, search: "", runEnded: false, waiting: new Set(["a-res"]) });
+    const res = graph.nodes.find((n) => n.id === "a-res")?.data as { state: string; stateText: string };
+    expect(res).toMatchObject({ state: "waits", stateText: "Waits for you" });
+    expect(graph.edges.some((e) => e.data?.active)).toBe(false);
   });
 
   it("filters tasks by status group and search", () => {

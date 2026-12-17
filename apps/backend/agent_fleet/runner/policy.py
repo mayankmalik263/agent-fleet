@@ -25,7 +25,12 @@ MCP_TOOLS = (
     "complete_run",
     "fail_run",
     "query_code_graph",
+    "define_agent",
+    "remove_agent",
+    "propose_plan",
 )
+# Claude Code calls this tool for every permission prompt of a coding build (--permission-prompt-tool).
+APPROVAL_TOOL = f"mcp__{MCP_SERVER_NAME}__approve_tool_use"
 SCRAPLING_SERVER_NAME = "scrapling"
 # The tools of Scrapling's MCP server (scrapling.core.ai.ScraplingMCPServer). Agents use them to read pages
 # that WebFetch cannot: JavaScript sites, social media, pages with bot protection.
@@ -48,6 +53,8 @@ SCRAPLING_TOOLS = (
     "list_sessions",
     "close_session",
 )
+# The Scrapling tools that runs get (the scrapling server hides the others; see scraping/server.py).
+RUN_SCRAPLING_TOOLS = ("make_request", "browser_fetch_once")
 # Our own tool on the scrapling server (agent_fleet/scraping/download.py). It writes files, so only
 # workspace_edit runs get it.
 DOWNLOAD_TOOL = "download_file"
@@ -112,4 +119,52 @@ def policy_args(policy: PermissionPolicy, settings: Settings, *, web_access: boo
         ",".join(allowed),
         "--disallowedTools",
         ",".join(DENY_DESTRUCTIVE),
+    ]
+
+
+# Local coding build: commands that are refused before they reach Agent Fleet's approval tool.
+CODING_DENY = (
+    "Bash(git push*)",
+    "Bash(git reset --hard*)",
+    "Bash(git clean*)",
+    "Bash(sudo *)",
+    "Bash(chmod *)",
+    "Bash(chown *)",
+    "Bash(format *)",
+    "Bash(shutdown *)",
+    "Bash(git diff --output*)",
+    "Bash(git log --output*)",
+)
+
+
+def coding_build_args(
+    settings: Settings, *, web_access: bool, skills: bool, tools: list[str] | None = None
+) -> list[str]:
+    """The build phase of a local coding run.
+
+    Edits inside the project are accepted (acceptEdits). Bash is NOT pre-approved: every command that
+    Claude Code itself does not consider read-only goes to Agent Fleet's approve_tool_use tool, which
+    allows it, asks the user in the dashboard, or denies it (runner/commands.py). Never bypassPermissions.
+    tools: a planned agent's own built-in tools. They never widen the build's tools and never include Agent.
+    """
+    web = list(WEB_TOOLS) if web_access else []
+    extra = ["Skill"] if skills else []
+    names = [*READ_TOOLS, *EDIT_TOOLS, *web, *extra]
+    if tools is not None:
+        names = [t for t in names if t in tools and t != "Agent"]
+    downloads = [f"mcp__{SCRAPLING_SERVER_NAME}__{DOWNLOAD_TOOL}"] if web_access else []
+    allowed = [t for t in names if t != "Bash"] + [*mcp_tool_rules(web=web_access), *downloads]
+    return [
+        "--tools",
+        ",".join(names),
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        ",".join(allowed),
+        "--disallowedTools",
+        ",".join(CODING_DENY),
+        "--permission-prompts",
+        "host",
+        "--permission-prompt-tool",
+        APPROVAL_TOOL,
     ]

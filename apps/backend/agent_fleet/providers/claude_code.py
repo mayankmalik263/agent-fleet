@@ -14,7 +14,7 @@ from collections import deque
 from ..core.config import Settings, get_settings
 from ..core.redaction import redact_text
 from ..runner import process
-from ..runner.policy import policy_args
+from ..runner.policy import coding_build_args, policy_args
 from ..runner.stream_parser import NdjsonParser, ParseIssue
 from .base import ExecutionOutcome, ExecutionRequest, KeepGoing, MessageSink
 from .claude_cli import child_env
@@ -25,6 +25,23 @@ WATCH_INTERVAL = 2.0
 
 
 def build_args(command: list[str], request: ExecutionRequest, settings: Settings) -> list[str]:
+    if request.coding_build:
+        policy = coding_build_args(
+            settings, web_access=request.web_access, skills=request.plugin_dir is not None, tools=request.tools
+        )
+    else:
+        policy = policy_args(request.permission_policy, settings, web_access=request.web_access)
+        policy = ["--permission-prompts", "none", *policy]
+    extra: list[str] = []
+    if request.resume_session_id:
+        extra += ["--resume", request.resume_session_id]
+    if request.plugin_dir is not None:
+        extra += ["--plugin-dir", str(request.plugin_dir)]
+    for folder in request.add_dirs:
+        extra += ["--add-dir", str(folder)]
+    # Skills and slash commands are not needed in an unattended run and only fill the context. Coding builds
+    # with skills keep them on: Claude Code loads plugin skills only when slash commands are enabled.
+    slash = [] if request.plugin_dir is not None else ["--disable-slash-commands"]
     return [
         *command,
         "-p",
@@ -38,17 +55,15 @@ def build_args(command: list[str], request: ExecutionRequest, settings: Settings
         "--strict-mcp-config",
         "--agents",
         str(request.agents_path),
-        "--permission-prompts",
-        "none",
+        *extra,
         # No settings files are loaded: not the workspace's (an untrusted repository cannot add hooks or
         # permission rules) and not the user's (their plugins would add dozens of unrelated agents, skills
         # and hooks to every run). The run sees only the Agent Fleet agents from --agents and Claude Code's
         # built-in agents. The subscription login is not a setting, so it still works.
         "--setting-sources",
         "",
-        # Skills and slash commands are not needed in an unattended run and only fill the context.
-        "--disable-slash-commands",
-        *policy_args(request.permission_policy, settings, web_access=request.web_access),
+        *slash,
+        *policy,
     ]
 
 
@@ -70,6 +85,9 @@ class ClaudeCodeLocalRuntime:
         # Subagents must run in the foreground. A background subagent returns at once ("Async agent
         # launched"), so the orchestrator cannot wait for its result and the dashboard cannot see its end.
         env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
+        if request.coding_build:
+            # The approval tool waits for the user (up to the approval timeout); Claude Code must wait too.
+            env["MCP_TOOL_TIMEOUT"] = str((self.settings.approval_timeout_seconds + 300) * 1000)
         proc = await process.start(args, cwd=request.cwd, env=env)
         log.info("Claude Code started (pid %s) for run %s", proc.pid, request.run_id)
 
@@ -134,7 +152,12 @@ class ClaudeCodeLocalRuntime:
                 self.stderr_tail.append(redact_text(pending.decode("utf-8", "replace").rstrip(), 500))
 
         readers = asyncio.gather(read_stdout(), read_stderr())
-        deadline = time.monotonic() + request.timeout_seconds
+        started = time.monotonic()
+
+        def over_time() -> bool:
+            paused = request.paused_seconds() if request.paused_seconds else 0.0
+            return time.monotonic() - started - paused > request.timeout_seconds
+
         timed_out = cancelled = False
         try:
             # Watch the process itself, not only the readers: the checks must run until the process ends.
@@ -144,7 +167,7 @@ class ClaudeCodeLocalRuntime:
                     break
                 if done and readers.exception() is not None:
                     log.warning("output reader for run %s stopped: %s", request.run_id, readers.exception())
-                if time.monotonic() > deadline:
+                if over_time():
                     timed_out = True
                 elif not await keep_going():
                     cancelled = True

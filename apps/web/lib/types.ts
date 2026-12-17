@@ -72,7 +72,8 @@ export interface RunCreate {
   task_description: string;
   execution_provider: ProviderName;
   workspace_path?: string | null;
-  orchestrator_model: "sonnet" | "haiku";
+  /** null: the API decides (the default model; Sonnet for a quick coding run). */
+  orchestrator_model: ModelAlias | null;
   permission_policy: PermissionPolicy;
   max_concurrent_agents: number;
   confirm_workspace_edit: boolean;
@@ -80,13 +81,35 @@ export interface RunCreate {
   web_access?: boolean;
   /** Stop the run at this percent of the 5-hour Claude limit. null or missing: no limit. */
   usage_limit_pct?: number | null;
+  /** Stop the run when its agents used this many tokens (input incl. cache + output). null: no budget. */
+  token_budget?: number | null;
+  /** Local coding mode: Opus plans, you review the plan, Sonnet agents build in your folder. */
+  coding_mode?: boolean;
+  /** Coding runs: quick = one Sonnet agent, no planning step; plan = Opus plans agents first; auto = Agent Fleet picks. */
+  coding_size?: CodingSize;
 }
+
+export type CodingSize = "auto" | "quick" | "plan";
+
+/** Claude models a run can use as its orchestrator. */
+export type ModelAlias = "opus" | "sonnet" | "haiku";
+
+/** Phase of a coding run. */
+export type RunPhase = "planning" | "plan_review" | "build";
 
 /** A file in the run's working folder (GET /runs/{id}/files). */
 export interface RunFile {
   path: string;
   size: number;
   modified_at: string;
+}
+
+/** Where a run's files are (GET /runs/{id}/location). */
+export interface RunLocation {
+  folder: string;
+  own_folder: boolean;
+  git_branch: string | null;
+  briefs_folder: string | null;
 }
 
 export interface RunContinue {
@@ -123,6 +146,18 @@ export interface RunRead {
   continued_from_run_id?: string | null;
   /** Stop at this percent of the 5-hour Claude limit. null: no limit. */
   usage_limit_pct?: number | null;
+  /** The run stops when tokens_used reaches it. null: no budget. */
+  token_budget?: number | null;
+  /** Tokens used by all agents of the run so far (input incl. cache + output). */
+  tokens_used?: number;
+  /** Local coding mode (plan review, approvals, Git branch). */
+  coding_mode?: boolean;
+  phase?: RunPhase | null;
+  /** A coding run without a planning step: one agent does the task. */
+  quick_run?: boolean;
+  git_branch?: string | null;
+  /** Seconds the run waited for your approvals (not counted toward the timeout). */
+  paused_seconds?: number;
   session_id: string | null;
   started_at: string | null;
   completed_at: string | null;
@@ -216,6 +251,69 @@ export interface ApprovalRead {
   status: ApprovalStatus;
   created_at: string;
   resolved_at: string | null;
+  /** Command approvals: the Claude Code tool and its input (for Bash: { command }). */
+  tool_name?: string | null;
+  tool_input_json?: JsonObject | null;
+  agent_name?: string | null;
+  /** Why the command needs your approval. */
+  reason?: string | null;
+  /** When the request is denied if nobody answers. */
+  expires_at?: string | null;
+  decision_note?: string | null;
+}
+
+/** An agent that the orchestrator planned for a coding run. */
+export interface AgentSpecRead {
+  id: string;
+  run_id: string;
+  name: string;
+  base_role: string;
+  model: string;
+  description: string;
+  tools: string[] | null;
+  skills: string[];
+  owned_files: string[];
+  created_at: string;
+  brief_markdown: string;
+}
+
+export interface PlanRead {
+  run_id: string;
+  phase: RunPhase | null;
+  status: RunStatus;
+  summary: string | null;
+  steps: string[];
+  revisions: JsonObject[];
+  /** What the orchestrator assumed where the task is not explicit. */
+  assumptions?: string[];
+  /** Up to 3 questions for you; answer them with "Ask for changes". */
+  questions?: string[];
+  /** Build order: stages run one after another, the agents of one stage at the same time. */
+  stages?: string[][];
+  /** True: a code-reviewer checks the build at the end (one fix round). */
+  review?: boolean;
+  agents: AgentSpecRead[];
+  git_branch: string | null;
+}
+
+/** Can Agent Fleet use this folder? (POST /workspace/check) */
+export interface FolderCheck {
+  ok: boolean;
+  path: string;
+  reason: string;
+  is_git: boolean;
+  branch: string | null;
+  has_uncommitted_changes: boolean;
+}
+
+/** Settings the dashboard needs (GET /config). */
+export interface AppConfig {
+  local_coding: boolean;
+  default_orchestrator_model: ModelAlias;
+  max_concurrent_agents: number;
+  run_timeout_seconds: number;
+  approval_timeout_seconds: number;
+  allowed_skills: string[];
 }
 
 export interface HierarchyNode {

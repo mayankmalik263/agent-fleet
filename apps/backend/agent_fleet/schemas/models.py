@@ -51,7 +51,18 @@ class RunCreate(BaseModel):
     task_description: str = Field(min_length=1, max_length=20_000)
     execution_provider: ProviderName = ProviderName.CLAUDE_CODE_LOCAL
     workspace_path: str | None = Field(default=None, max_length=1_000)
-    orchestrator_model: Literal["sonnet", "haiku"] = "sonnet"
+    orchestrator_model: Literal["opus", "sonnet", "haiku"] | None = Field(
+        default=None, description="Default: AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL"
+    )
+    coding_mode: bool = Field(
+        default=False,
+        description="Local coding mode: plan, your approval, then build. Needs AGENT_FLEET_LOCAL_CODING=true",
+    )
+    coding_size: Literal["auto", "quick", "plan"] = Field(
+        default="auto",
+        description="Coding runs: quick = one Sonnet agent, no planning step; plan = Opus plans agents first; "
+        "auto = Agent Fleet picks one from the task",
+    )
     permission_policy: PermissionPolicy | None = Field(
         default=None, description="Default: AGENT_FLEET_DEFAULT_PERMISSION_POLICY (workspace_edit)"
     )
@@ -63,6 +74,12 @@ class RunCreate(BaseModel):
         ge=1,
         le=100,
         description="Stop the run at this percent of the 5-hour Claude limit. None: no limit",
+    )
+    token_budget: int | None = Field(
+        default=None,
+        ge=1_000,
+        le=100_000_000,
+        description="Stop the run when its agents used this many tokens (input incl. cache + output). None: no budget",
     )
     confirm_workspace_edit: bool = Field(
         default=False, description="Needed for workspace_edit only when workspace_path names your own folder"
@@ -79,6 +96,17 @@ class RunFileRead(BaseModel):
     modified_at: datetime
 
 
+class RunLocationRead(BaseModel):
+    folder: str = Field(description="The run's working folder (absolute path)")
+    own_folder: bool = Field(description="True when Agent Fleet made the folder for this run")
+    git_branch: str | None = None
+    briefs_folder: str | None = Field(default=None, description="Folder of the agent briefs (coding runs)")
+
+
+class RunOpenFolder(BaseModel):
+    target: Literal["folder", "briefs"] = "folder"
+
+
 class RunContinue(BaseModel):
     message: str = Field(min_length=1, max_length=20_000, description="The user's follow-up message")
     web_access: bool | None = Field(default=None, description="Default: the value of the earlier run")
@@ -87,7 +115,9 @@ class RunContinue(BaseModel):
 class RunRetry(BaseModel):
     task_id: str | None = Field(default=None, description="Retry only this task. Omit to retry the whole run.")
     web_access: bool | None = Field(default=None, description="Default: the value of the original run")
-    remove_usage_limit: bool = Field(default=False, description="Retry without the original run's usage limit")
+    remove_usage_limit: bool = Field(
+        default=False, description="Retry without the original run's usage limit and token budget"
+    )
 
 
 class RunRead(ORM):
@@ -108,6 +138,13 @@ class RunRead(ORM):
     retry_of_run_id: str | None
     continued_from_run_id: str | None = None
     usage_limit_pct: int | None = None
+    token_budget: int | None = None
+    tokens_used: int = 0
+    coding_mode: bool = False
+    phase: str | None = None
+    quick_run: bool = Field(default=False, description="Coding run without a planning step (one agent)")
+    git_branch: str | None = None
+    paused_seconds: int = 0
     session_id: str | None
     started_at: datetime | None
     completed_at: datetime | None
@@ -213,6 +250,72 @@ class ApprovalRead(ORM):
     status: ApprovalStatus
     created_at: datetime
     resolved_at: datetime | None
+    tool_name: str | None = None
+    tool_input_json: dict[str, Any] | None = None
+    agent_name: str | None = None
+    reason: str | None = None
+    expires_at: datetime | None = None
+    decision_note: str | None = None
+
+
+class ApprovalDecision(BaseModel):
+    note: str | None = Field(default=None, max_length=2_000, description="Optional note for the agent")
+
+
+class PlanRevise(BaseModel):
+    message: str = Field(min_length=1, max_length=5_000, description="What the orchestrator must change")
+
+
+class AgentSpecRead(ORM):
+    id: str
+    run_id: str
+    name: str
+    base_role: str
+    model: str
+    description: str
+    tools: list[str] | None
+    skills: list[str]
+    owned_files: list[str]
+    created_at: datetime
+    brief_markdown: str = ""
+
+
+class PlanRead(BaseModel):
+    run_id: str
+    phase: str | None
+    status: RunStatus
+    summary: str | None
+    steps: list[str]
+    revisions: list[dict[str, Any]]
+    assumptions: list[str] = []
+    questions: list[str] = []
+    # The build order: stages run one after another, the agents of one stage at the same time.
+    stages: list[list[str]] = []
+    review: bool = True
+    agents: list[AgentSpecRead]
+    git_branch: str | None
+
+
+class FolderCheckRequest(BaseModel):
+    path: str = Field(max_length=1_000)
+
+
+class FolderCheckRead(BaseModel):
+    ok: bool
+    path: str
+    reason: str
+    is_git: bool
+    branch: str | None
+    has_uncommitted_changes: bool
+
+
+class AppConfigRead(BaseModel):
+    local_coding: bool
+    default_orchestrator_model: str
+    max_concurrent_agents: int
+    run_timeout_seconds: int
+    approval_timeout_seconds: int
+    allowed_skills: list[str]
 
 
 class HierarchyNode(BaseModel):

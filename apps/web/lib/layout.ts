@@ -14,6 +14,13 @@ export interface LayoutOptions {
   hGap: number;
   /** Vertical space between levels. */
   vGap: number;
+  /**
+   * The most children of one parent in a row. Children without children of their own wrap into more rows
+   * below, so a wide team stays readable in a narrow panel. Default: no limit.
+   */
+  maxPerRow?: number;
+  /** Vertical space between wrapped rows of the same parent. Default: hGap. */
+  rowGap?: number;
 }
 
 export interface Point {
@@ -64,14 +71,27 @@ export function hierarchicalLayout(items: readonly LayoutItem[], options: Layout
     }
   }
 
+  // Children of a parent as rows. Only leaf children wrap; a child with its own team keeps one row.
+  const maxPerRow = Math.max(1, Math.floor(options.maxPerRow ?? Number.POSITIVE_INFINITY));
+  const rowGap = options.rowGap ?? hGap;
+  const kidsOf = (id: string, path: Set<string>) => (children.get(id) ?? []).filter((k) => !path.has(k) && !roots.includes(k));
+  const rowsOf = (kids: string[]): string[][] => {
+    if (kids.length <= maxPerRow || kids.some((k) => (children.get(k) ?? []).length > 0)) return kids.length ? [kids] : [];
+    const rows: string[][] = [];
+    for (let i = 0; i < kids.length; i += maxPerRow) rows.push(kids.slice(i, i + maxPerRow));
+    return rows;
+  };
+
   // Subtree widths. A visited set stops cycles that were broken above.
   const width = new Map<string, number>();
+  const rowWidth = (row: string[], path: Set<string>) =>
+    row.reduce((sum, k) => sum + measure(k, path), 0) + Math.max(0, row.length - 1) * hGap;
   const measure = (id: string, path: Set<string>): number => {
     const cached = width.get(id);
     if (cached !== undefined) return cached;
     path.add(id);
-    const kids = (children.get(id) ?? []).filter((k) => !path.has(k) && !roots.includes(k));
-    const kidsWidth = kids.reduce((sum, k) => sum + measure(k, path), 0) + Math.max(0, kids.length - 1) * hGap;
+    const rows = rowsOf(kidsOf(id, path));
+    const kidsWidth = rows.reduce((max, row) => Math.max(max, rowWidth(row, path)), 0);
     path.delete(id);
     const w = Math.max(nodeWidth, kidsWidth);
     width.set(id, w);
@@ -79,18 +99,20 @@ export function hierarchicalLayout(items: readonly LayoutItem[], options: Layout
   };
 
   const positions: Record<string, Point> = {};
-  const place = (id: string, left: number, depth: number, path: Set<string>) => {
+  const place = (id: string, left: number, top: number, path: Set<string>) => {
     if (positions[id]) return;
     const w = measure(id, new Set());
-    positions[id] = { x: left + (w - nodeWidth) / 2, y: depth * (nodeHeight + vGap) };
+    positions[id] = { x: left + (w - nodeWidth) / 2, y: top };
     path.add(id);
-    const kids = (children.get(id) ?? []).filter((k) => !path.has(k) && !roots.includes(k));
-    const kidsWidth = kids.reduce((sum, k) => sum + measure(k, new Set()), 0) + Math.max(0, kids.length - 1) * hGap;
-    let cursor = left + (w - kidsWidth) / 2;
-    for (const kid of kids) {
-      place(kid, cursor, depth + 1, path);
-      cursor += measure(kid, new Set()) + hGap;
-    }
+    const rows = rowsOf(kidsOf(id, path));
+    rows.forEach((row, r) => {
+      let cursor = left + (w - rowWidth(row, new Set())) / 2;
+      const rowTop = top + nodeHeight + vGap + r * (nodeHeight + rowGap);
+      for (const kid of row) {
+        place(kid, cursor, rowTop, path);
+        cursor += measure(kid, new Set()) + hGap;
+      }
+    });
     path.delete(id);
   };
 
