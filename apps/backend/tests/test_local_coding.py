@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import sys
 import threading
 import time
@@ -145,7 +146,8 @@ CASES = [
     ("case $x in a) rm -rf /;; esac", "ask"),
     # Build, test and run tools run code: outside the project folder they ask.
     ("cd ..; python x.py", "ask"),
-    ("cd D:/Other; npm install", "ask"),
+    # An absolute folder outside the project ("D:/Other" is a relative name on Linux).
+    ("cd D:/Other; npm install" if os.name == "nt" else "cd /other; npm install", "ask"),
     ("cd sub && npm test", "allow"),
 ]
 
