@@ -227,6 +227,11 @@ def test_late_subagent_result_still_closes_its_task(session_factory, workspace_i
     with session_scope(session_factory) as s:
         (task,) = s.query(Task).filter_by(run_id=run_id).all()
         assert task.status.value == "completed" and task.result_summary == "The answer."
+        # The dashboard and the event log see the end too (this was missing: a flaky end-to-end test).
+        from agent_fleet.models import RunEvent
+
+        ends = s.query(RunEvent).filter_by(run_id=run_id, task_id=task.id, event_type="task.completed").all()
+        assert len(ends) == 1
 
 
 def test_runner_checks_claude_code_again_before_it_fails_a_run(session_factory, workspace_id, monkeypatch):

@@ -176,7 +176,7 @@ When the user asks you to run or record an orchestration:
     the brief; builders get only website-craft) and a short effects list. Pipeline agents get `--add-dir` for
     the plugin. Not yet seen in a real website run (the user stopped the test run before it started).
     Parts 3 and 5 are planned: `fleet-web` research tool, QA by script.
-  - **Version 1.0.0** (2026-12-17): all work merged into `master`, tag `v1.0.0`. v0.x = the first versions
+  - **Version 1.0.0** (2026-12-17): all work merged into `master`, tag `v1.0.0`, both pushed to GitHub. v0.x = the first versions
     (watch the team); v1 = coding agents. The README describes both (section "Versions").
 - **Checks (2026-12-16):** backend ruff + format clean, mypy, all pytest tests pass (1 opt-in real test skipped;
   includes `tests/test_file_change.py`); web lint, typecheck, 93 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
@@ -189,9 +189,16 @@ When the user asks you to run or record an orchestration:
 
 ## Change log
 
+- 2026-12-17 — CI fixes after the v1.0.0 push. Ubuntu: the command rules test used `D:/Other`, which is a
+  relative name on Linux (now `/other` there; the rule is unchanged). Windows: the flaky end-to-end test.
+  When `complete_run` arrives before a subagent's result, `_late_task_result` (`runner/event_mapper.py`)
+  now writes the `task.completed` / `task.failed` event too; `tests/test_token_diet.py` checks it (fails
+  without the fix).
+
 - 2026-12-17 — Version 1.0.0. Committed all work on `feat/token-diet` as separate commits (brand, formation
   dashboard, Stop + budget, plan pipeline, website pack, README), merged `feat/token-diet` (which contains
-  `feat/local-coding-mode`) into `master` and tagged `v1.0.0`. Not pushed. New README for v1 with fresh
+  `feat/local-coding-mode`) into `master` and tagged `v1.0.0`. Pushed `master` and `v1.0.0` to GitHub (CI run
+  50088256470). New README for v1 with fresh
   screenshots in `docs/images/v1/` (account email replaced by you@example.com before the screenshot).
 
 - 2026-12-17 — Lean swarm part 4: website design pack `skills/website-craft/` (user request: use taste-skill,
@@ -386,14 +393,10 @@ When the user asks you to run or record an orchestration:
   cache) and QA by script with at most one fix round. Not started. Part 4 (website pack) is built but not
   yet tried in a real website run. The local `.env` still lists 8 other skills in
   `AGENT_FLEET_ALLOWED_SKILLS`; the planner is told to give website builders only website-craft.
-- `master` and tag `v1.0.0` are local only: push them when the user asks (`git push origin master --tags`).
 - Pipeline (part 2): a failed agent fails the run; Opus is not asked for a new brief yet. Not yet seen in a
   real run: parallel agents in one stage, the code-reviewer fix round, skills in a pipeline session, a
   command approval during the pipeline. Builds are no longer committed by the agents; the user commits.
 - `D:\Projects\af-pipeline-test` holds the uncommitted work of run `e64fabae` on `agent-fleet/e64fabae`.
-- `tests/test_runner.py::test_e2e_fake_claude_through_real_mcp_server` failed once in a full run and passed
-  3 times alone: when `complete_run` lands before the stream's tool results, `_late_task_result` closes the
-  task without a `task.completed` event (timing race, older than part 2).
 - The token budget is checked after each Claude message; one long message can pass it.
 
 - Design: the round 3 formation UI is built into the dashboard (committed in v1.0.0). Still to see: the spawn
@@ -410,7 +413,7 @@ When the user asks you to run or record an orchestration:
   `D:\Projects\af-coding-test` and `af-coding-test2` hold uncommitted agent work on their run branches.
 - Coding mode runs project tests and builds with the user's rights; a malicious project can do harm.
 - The approvals banner showed "Denied in 61 min" for a 60-minute limit (browser and server clocks differ).
-- Branches `feat/local-coding-mode` and `feat/token-diet` are merged into `master` (local, not pushed).
+- Branches `feat/local-coding-mode` and `feat/token-diet` are merged into `master` and pushed with tag `v1.0.0`.
 - Agent Fleet runs with `pnpm dev` in a terminal tab of the desktop app (restarted 2026-12-17); stop it with Ctrl-C.
 - The merged branch `feat/scraping-chat-answer-usage` is kept on purpose (user's choice). Do not delete it.
 - Plan usage is account-wide: parallel Claude use (chats, other sessions) inflates a run's number.

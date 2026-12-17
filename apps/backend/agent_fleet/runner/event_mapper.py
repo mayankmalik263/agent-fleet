@@ -574,7 +574,7 @@ class StreamMapper:
                 # The orchestrator completed the run before the runner read this result from the stream:
                 # still keep the subagent's answer as its task result.
                 report = clean_subagent_result(_result_text(block.get("content")))
-                self._late_task_result(session, tool_use_id, failed, redact_text(report, SUBAGENT_RESULT_CHARS))
+                self._late_task_result(session, run, tool_use_id, failed, redact_text(report, SUBAGENT_RESULT_CHARS))
             elif sub_id:
                 sub = session.get(Agent, sub_id)
                 if not failed and _is_async_launch(block.get("content")):
@@ -602,17 +602,30 @@ class StreamMapper:
                         idempotency_key=f"stream:tool:{tool_use_id}:result",
                     )
 
-    def _late_task_result(self, session: Session, tool_use_id: str, failed: bool, report: str) -> None:
+    def _late_task_result(self, session: Session, run: Run, tool_use_id: str, failed: bool, report: str) -> None:
+        """Close a task whose result arrived after the run ended. The task service refuses changes to an
+        ended run, so set the fields here and write the same event that the service would write."""
         task_id = self.delegation_tasks.get(tool_use_id)
         task = session.get(Task, task_id) if task_id else None
         if task is None or task.status in TASK_TERMINAL:
             return
+        previous = task.status
         now = utcnow()
         task.status = TaskStatus.FAILED if failed else TaskStatus.COMPLETED
         task.completed_at = now
         if not failed:
             task.result_summary = report or "The agent finished without a written report."
             task.progress_percentage = 100
+        self._events(session).emit(
+            run,
+            EventType.TASK_FAILED if failed else EventType.TASK_COMPLETED,
+            f"Task '{task.title}': {previous.value} -> {task.status.value}",
+            source=EventSource.RUNNER,
+            agent_id=task.assigned_agent_id,
+            task_id=task.id,
+            payload={"from": previous.value, "to": task.status.value, "progress_percentage": task.progress_percentage},
+            idempotency_key=f"stream:tool:{tool_use_id}:late-task",
+        )
 
     def _finish_task(
         self, session: Session, run: Run, tool_use_id: str, agent: Agent | None, failed: bool, report: str
