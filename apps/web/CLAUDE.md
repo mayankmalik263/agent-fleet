@@ -50,6 +50,12 @@
 
 ## Change log
 
+- 2026-12-24 — `PlanReview.tsx` `SecondOpinionField`: a select for the ChatGPT model (suggested one preselected, or
+  "No second opinion in this run") above "Approve and start building"; `api.approvePlan(id, model)` sends it.
+
+- 2026-12-24 — `features/report/PlanReview.tsx`: "Build order" shows `chatgpt-reviewer` and says that the task and
+  the diff go to OpenAI when the plan has `second_opinion: true`. Type in `lib/types.ts`, one test.
+
 - 2026-12-17 — Committed all dashboard work and merged it into `master` (version 1.0.0). README screenshots of
   the new dashboard in `docs/images/v1/` (dark, light, Simple). No dashboard code changed.
 

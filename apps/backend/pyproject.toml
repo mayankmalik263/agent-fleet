@@ -1,6 +1,6 @@
 [project]
 name = "agent-fleet"
-version = "0.2.0"
+version = "1.1.0"
 description = "Agent Fleet control plane: REST API, MCP server and local Claude Code runner"
 readme = "README.md"
 requires-python = ">=3.12"

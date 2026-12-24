@@ -7,17 +7,17 @@
 
 # Agent Fleet
 
-### A team of Claude Code agents that plans, builds and ships, and you see every step
+### An orchestration harness for AI agents
 
-**Give it a task or a folder of code. Opus plans the work. Sonnet and Haiku agents build it in parallel.<br/>
-You approve the plan, you approve risky commands, and you watch the whole fleet live.**
+**Opus plans the work. Sonnet and Haiku agents build it. A ChatGPT model that never saw their reports checks the diff.<br/>
+You approve the plan and the risky commands, and you can watch every agent while it works.**
 
-[![Version](https://img.shields.io/badge/version-1.0.0-C6F432?labelColor=0b0c0f)](#-versions)
+[![Version](https://img.shields.io/badge/version-1.1.0-C6F432?labelColor=0b0c0f)](#-versions)
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white&labelColor=0b0c0f)](apps/backend/pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white&labelColor=0b0c0f)](apps/backend/agent_fleet/main.py)
 [![Next.js](https://img.shields.io/badge/Next.js-16-white?logo=nextdotjs&logoColor=white&labelColor=0b0c0f)](apps/web)
 [![MCP](https://img.shields.io/badge/MCP-17_tools-A855F7?labelColor=0b0c0f)](docs/MCP_INTEGRATION.md)
-[![Tests](https://img.shields.io/badge/tests-326_passing-22C55E?labelColor=0b0c0f)](#-quality-and-testing)
+[![Tests](https://img.shields.io/badge/tests-350_passing-22C55E?labelColor=0b0c0f)](#-quality-and-testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-EAB308?labelColor=0b0c0f)](LICENSE)
 
 <br/>
@@ -34,7 +34,25 @@ You approve the plan, you approve risky commands, and you watch the whole fleet 
 
 ---
 
-## 🚀 What is new in v1
+## 🆕 What is new in v1.1
+
+**A second opinion from another company's model.** In v1.0, Claude planned the code, wrote it and reviewed it. In
+v1.1 a ChatGPT model reviews it too, through your own Codex login and without an API key.
+
+- The review is blind. ChatGPT gets your task and the Git diff. It does not get the agents' reports, so a
+  confident "all done" from a coder cannot influence it.
+- It is on by default for planned coding runs. You pick the ChatGPT model on the plan screen, or choose "No second
+  opinion in this run" when the code must not go to OpenAI.
+- If it finds a real bug, the agents get one round to fix it. If Codex is missing or signed out, the run continues
+  without it and tells you.
+- The same review is an MCP server, so you can also ask for it from any Claude Code session
+  ([setup](#second-opinion-from-chatgpt)).
+
+In our first check, it found a bug that we had planted in a small diff in 8 seconds, for about 16k ChatGPT tokens.
+
+---
+
+## 🚀 What came with v1
 
 Version 0 showed you what a team of Claude Code agents did. **Version 1 lets that team write code in your own
 projects, safely and with far fewer tokens.**
@@ -93,6 +111,7 @@ Shared coding rules for every agent, exact briefs with checkable acceptance test
 ## 📑 Contents
 
 - [What is Agent Fleet?](#-what-is-agent-fleet)
+- [Why a harness?](#-why-a-harness)
 - [Quick start](#-quick-start)
 - [Local coding mode](#-local-coding-mode)
 - [The website design pack](#-the-website-design-pack)
@@ -116,7 +135,11 @@ Shared coding rules for every agent, exact briefs with checkable acceptance test
 
 ## 🧭 What is Agent Fleet?
 
-Agent Fleet turns **Claude Code** into a team of AI agents that you can **see** and **steer**.
+Agent Fleet is an **orchestration harness**: the code around the models. It decides which model does which job, what
+each one gets to read, which commands it can run, who checks the result, and when to stop.
+
+Claude Code is the engine that runs the agents today, and Codex runs the ChatGPT reviewer. The plan, the approvals,
+the token budget and the event log belong to Agent Fleet.
 
 - **For research and questions**, an orchestrator splits the task, delegates it to subagents (researcher,
   analyst, executor, reviewer), checks the results and writes one answer, like a Claude chat reply, with
@@ -136,6 +159,26 @@ subscription you need **no API key**.
 
 ---
 
+## 🎯 Why a harness?
+
+A long chat with one model has a few habits that cost you. Agent Fleet handles each of them in code, so it does not
+depend on a prompt that the model may ignore.
+
+| What goes wrong | What Agent Fleet does |
+|---|---|
+| The strongest model does everything, also the simple work | Opus only plans. Sonnet writes the code and Haiku runs the tests |
+| Agents read a long chat history that they do not need | Each agent gets a fresh session with its own brief and short reports from earlier agents |
+| The lead model waits, and uses tokens, while others work | Python code runs the approved plan. No model waits |
+| The model that wrote the code says that the code is good | A separate Claude reviewer and a ChatGPT model read the diff |
+| An agent deletes files or changes Git history | Each shell command is allowed, sent to you, or denied. `git push` is always denied |
+| A run uses your whole limit overnight | Each run has a token budget and a Stop button |
+
+The numbers so far: a planned run went from 241k to 88k tokens. On a small shop project, the old and the new version
+both passed 13 of 13 hidden tests, and the new one used 63% fewer tokens for the planned run. We have no benchmark
+against a plain Claude Code session yet, so we do not claim that the code itself is better.
+
+---
+
 ## ⚡ Quick start
 
 ### Prerequisites
@@ -149,6 +192,7 @@ subscription you need **no API key**.
 | [uv](https://docs.astral.sh/uv/) | recent | `uv --version` |
 | [Claude Code](https://code.claude.com/docs/en/setup) | 2.1.281 or newer, signed in | `claude auth status` |
 | [Git](https://git-scm.com) | any recent | `git --version` (for coding mode) |
+| [Codex](https://openai.com/codex/) | optional, signed in with ChatGPT | the **Providers** page (for the second opinion) |
 
 ### 1. Clone and set up
 
@@ -213,8 +257,11 @@ flowchart LR
     R -- "Approve" --> S1["Stage 1<br/>🎨 designer"]
     S1 --> S2["Stage 2<br/>⚙️ coder-api · 🖥️ coder-ui<br/>(at the same time)"]
     S2 --> S3["Stage 3<br/>🧪 tester (Haiku)"]
-    S3 --> CR["🔍 code-reviewer<br/>(optional, one fix round)"]
-    CR --> D["✅ Final answer<br/>changed files · branch<br/>nothing committed"]
+    S3 --> CR["🔍 code-reviewer (Claude)"]
+    S3 --> GP["🧾 chatgpt-reviewer<br/>(task + diff only)"]
+    CR --> F["🔧 one fix round<br/>if a real bug is found"]
+    GP --> F
+    F --> D["✅ Final answer<br/>changed files · branch<br/>nothing committed"]
     S2 -. "git commit? delete?" .-> A["🟠 Allow / Deny<br/>in the dashboard"]
 ```
 
@@ -232,7 +279,7 @@ flowchart LR
 4. **Plan.** Opus gets the project's file list, reads only what the task touches, and calls `propose_plan`:
    the agents, the **build order** in stages, the files each agent owns, an exact brief for each one (real
    paths, signatures, commands and acceptance checks), its assumptions, and up to three questions.
-5. **Review.** Panel D shows the plan and the build order. Click **Approve and start building**, or **Ask for
+5. **Review.** Panel D shows the plan and the build order. Pick the ChatGPT model for the second opinion, or skip it. Click **Approve and start building**, or **Ask for
    changes** (also to answer the questions).
 6. **Build.** Agent Fleet runs each agent as its own short Claude Code session on the branch
    `agent-fleet/<run id>`, with only its brief, its tools and its skills. A failed agent, the budget or **Stop**
@@ -415,9 +462,11 @@ Agent definitions live in [`.claude/agents/`](.claude/agents). Coding roles load
 | ⚙️ **Coder** | Sonnet | Coding runs: owns its files, follows the shared coding rules |
 | 🧪 **Tester** | Haiku | Coding runs: writes and runs the tests |
 | 🔍 **Code-reviewer** | Sonnet | Coding runs: reviews the diff, `Verdict: fix` starts one fix round |
+| 🧾 **ChatGPT-reviewer** | Your choice of ChatGPT model | Coding runs: blind review of the task and the diff through Codex |
 | 🧩 **Custom** | Sonnet / Haiku | Coding runs: any role the plan needs; save good ones for later runs |
 
-Agents never use Opus. All of them run inside **your own** Claude Code login and share its limits.
+Agents never use Opus. The Claude agents run inside **your own** Claude Code login and share its limits. The
+ChatGPT-reviewer uses your ChatGPT plan, so its tokens do not count in the run's budget.
 
 ---
 
@@ -442,6 +491,28 @@ To use Agent Fleet from Claude Code in any project:
 ```powershell
 claude mcp add agent-fleet --scope user -- uv run --quiet --directory C:/path/to/agent-fleet/apps/backend agent-fleet-mcp
 ```
+
+### Second opinion from ChatGPT
+
+A second MCP server, `second-opinion`, asks a ChatGPT model through **your own Codex login** (a ChatGPT plan with
+Codex; no API key). The model gets only the text that you send: it runs read-only, in an empty folder, with its
+command tools off.
+
+| Tool | Purpose |
+|---|---|
+| `second_opinion_status` | Is Codex ready, and which models does your account have |
+| `ask_second_opinion` | One question with its context |
+| `review_changes` | Blind code review: the task and the Git diff, not the agents' reports |
+
+Setup: install the Codex app (or CLI) and sign in with ChatGPT. Agent Fleet finds it. For every project:
+
+```powershell
+claude mcp add second-opinion --scope user -- uv run --quiet --directory C:/path/to/agent-fleet/apps/backend agent-fleet-second-opinion
+```
+
+Planned coding runs get this blind review by default when Codex is signed in. You pick the ChatGPT model, or skip
+the review, when you approve the plan. It runs beside the `code-reviewer`; both can start the one fix round. The
+task and the diff then go to OpenAI. To turn it off for all runs: `AGENT_FLEET_SECOND_OPINION=false`.
 
 ---
 
@@ -479,6 +550,8 @@ Agent Fleet is a **local, single-user** tool.
 - **Safe web access.** Scraping and downloads refuse local and private addresses and re-check every redirect.
 - **Your subscription, not API billing.** The runner removes `ANTHROPIC_API_KEY` from Claude Code's
   environment. Agent Fleet reads only your sign-in status, never your credentials.
+- **You decide what goes to OpenAI.** Only the second opinion sends your task and diff there. The plan screen says so
+  before you approve. Files that look like secrets are left out of the diff.
 - **Nothing hidden stored.** Thinking blocks are never stored; secrets are redacted from payloads and logs.
 
 Coding runs build and test with your rights, so only use folders you trust. Full model:
@@ -504,6 +577,10 @@ All settings are environment variables with the `AGENT_FLEET_` prefix, read from
 | `AGENT_FLEET_ALLOWED_WORKSPACE_ROOTS` | *(empty)* | Folders normal runs may use (`;`-separated) |
 | `AGENT_FLEET_DOWNLOAD_MAX_MB` | `1024` | Size limit of `download_file` |
 | `AGENT_FLEET_CLAUDE_PATH` | *(auto)* | Path to the `claude` executable |
+| `AGENT_FLEET_SECOND_OPINION` | `true` | Planned coding runs also get a blind review by a ChatGPT model (you pick it with the plan) |
+| `AGENT_FLEET_SECOND_OPINION_MODEL` | *(newest "sol" model)* | Suggested ChatGPT model for second opinions |
+| `AGENT_FLEET_SECOND_OPINION_EFFORT` | `medium` | `low` to `ultra`; higher uses more of your plan |
+| `AGENT_FLEET_CODEX_PATH` | *(auto)* | Path to the `codex` executable |
 
 The full list is in [`.env.example`](.env.example) and [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
@@ -523,7 +600,8 @@ agent-fleet/
 │   │   │   ├── mcp/                stdio MCP server (17 tools, tool profiles)
 │   │   │   ├── runner/             worker, pipeline, prompts, website rules, command rules, event mapper
 │   │   │   ├── scraping/           Scrapling MCP server with the address guard, download tool
-│   │   │   └── providers/          Claude Code detection and runtime
+│   │   │   ├── providers/          Claude Code and Codex detection, Claude Code runtime
+│   │   │   └── second_opinion/     blind review and its MCP server
 │   │   ├── migrations/             Alembic (0001-0006)
 │   │   └── tests/                  pytest + a fake Claude Code CLI
 │   └── web/                        Next.js dashboard
@@ -547,14 +625,14 @@ powershell -ExecutionPolicy Bypass -File scripts\test.ps1
 | Check | Tool | Result |
 |---|---|---|
 | Backend lint and format | ruff | ✅ clean |
-| Backend types | mypy | ✅ clean (83 files) |
-| Backend tests | pytest | ✅ 220 passed, 1 opt-in skipped |
+| Backend types | mypy | ✅ clean (88 files) |
+| Backend tests | pytest | ✅ 242 passed, 1 opt-in skipped |
 | Dashboard lint and types | ESLint, TypeScript | ✅ clean |
-| Dashboard tests | Vitest + Testing Library | ✅ 102 passed |
+| Dashboard tests | Vitest + Testing Library | ✅ 104 passed |
 | Browser tests | Playwright (Chromium) | ✅ 4 passed |
 | Production build | `next build` | ✅ succeeds |
 
-**No test calls a real model.** A fake Claude Code executable writes realistic `stream-json`: full runs, the
+**No test calls a real model.** A fake Claude Code executable writes realistic `stream-json`, and a fake Codex answers the reviews: full runs, the
 plan → approve → pipeline flow, a fix round, a failed agent, approvals, budgets, crashes and hangs. The
 end-to-end test talks to the **real MCP server** over stdio.
 
@@ -575,9 +653,25 @@ timeline
         v0.3.0 : Real work : web access, retry, Story view, Final Report
     section v1 · the team writes code
         v1.0.0 : Coding agents : plan review, approvals, pipeline, token budget, Stop, formation UI, website pack
+        v1.1.0 : Second opinion : blind ChatGPT review through Codex, model choice in the plan, MCP server
 ```
 
 <details open>
+<summary><b>v1.1.0: a second opinion from ChatGPT</b></summary>
+
+- **Blind review in planned runs**: a ChatGPT model reads the task and the diff beside the Claude code-reviewer. On by
+  default, with a model choice and a way to skip it on the plan screen.
+- **MCP server `second-opinion`**: three tools to check the login, ask a question, or review a Git diff.
+- **Providers page**: shows if Codex is found and signed in.
+- **Research notes**: what people on Reddit ask for and what about 25 papers say, in
+  [`docs/research`](docs/research/2026-12-18-findings.md).
+
+The review is tested with a fake Codex, and the MCP server also with a real login. A full planned run with the real
+ChatGPT review is still on the to-do list.
+
+</details>
+
+<details>
 <summary><b>v1.0.0: coding agents, lean runs, a new face</b></summary>
 
 - **Local coding mode**: Opus plans and writes exact briefs; you review the plan; Sonnet and Haiku agents build
@@ -619,6 +713,8 @@ research; they did not change your projects.
 - [x] Local coding mode with plan review and command approvals
 - [x] Code runs the plan; Stop; token budget; tokens per agent
 - [x] Website design pack (`website-craft`)
+- [x] Second opinion from a ChatGPT model through Codex
+- [ ] Compare Agent Fleet with a plain Claude Code session on the same tasks
 - [ ] `fleet-web`: one research tool (Scrapling + Agent Reach + a cache) that returns short summaries
 - [ ] QA by script for websites: screenshots and console errors, one short bug list, at most one fix round
 - [ ] Opus writes a new brief when an agent fails
@@ -672,8 +768,8 @@ Python SDK, [FastAPI](https://fastapi.tiangolo.com), [SQLAlchemy](https://www.sq
 [GSAP skills](https://github.com/greensock/gsap-skills) (MIT), and uses ideas from
 [taste-skill](https://github.com/Leonxlnx/taste-skill). Details in [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md).
 
-> Agent Fleet is an independent project. It is not affiliated with or endorsed by Anthropic. It uses your own
-> Claude Code installation and login and follows Claude Code's documented interfaces.
+> Agent Fleet is an independent project. It is not affiliated with or endorsed by Anthropic or OpenAI. It
+> uses your own Claude Code and Codex installations and logins, through their documented interfaces.
 
 <div align="center">
 <br/>

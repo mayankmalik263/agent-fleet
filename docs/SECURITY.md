@@ -253,6 +253,23 @@ Off unless `AGENT_FLEET_LOCAL_CODING=true`. Plan: [plans/2026-12-16-local-coding
 Limit: tests and builds run the project's own code with your user rights. A malicious project can do harm
 through `npm test` or `pytest`. Use coding mode only for projects that you trust.
 
+### 3.14 Second opinion (Codex)
+
+`providers/codex_cli.py` starts `codex exec` to ask a ChatGPT model. This sends text to OpenAI.
+
+- **When:** only when somebody calls a `second-opinion` tool, or in planned coding runs when
+  Codex is signed in. This is on by default; the plan review says so before you approve, and you can choose
+  "No second opinion in this run" there. `AGENT_FLEET_SECOND_OPINION=false` turns it off for all runs.
+- **What is sent:** the question, or the task and the Git diff. Files that usually hold secrets (`.env`, keys,
+  certificates, credentials, databases) are never sent, and known token formats are removed. A secret with an
+  unknown format inside a normal source file is still sent.
+- **What the model can do:** nothing on this computer. Read-only sandbox, an empty temporary folder, no user
+  settings, and the shell, connectors, plugins, browser and web search are off. If a Codex version cannot turn the
+  shell off, Agent Fleet does not use it.
+- **Login:** Agent Fleet never opens the Codex login file. API keys are removed from the child process, so the
+  ChatGPT plan is used.
+- **Its answer** is text from a model. In a run it can start the one fix round; the coders must check each finding.
+
 ## 4. What local mode does not provide
 
 - User authentication of any kind.

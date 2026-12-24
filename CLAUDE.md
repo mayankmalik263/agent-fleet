@@ -24,7 +24,9 @@ When the user asks you to run or record an orchestration:
 
 ## Current state
 
-- **What it is:** Agent Fleet, a local-first multi-agent orchestration and observability platform (MVP).
+- **What it is:** Agent Fleet, a local-first orchestration harness for AI agents. Public wording (user request
+  2026-12-24): not only about Claude Code; it is about orchestrating for the best result. Stay exact: Claude Code runs
+  the agents, Codex runs the ChatGPT reviewer, no other engine works yet.
 - **Repository:** public at https://github.com/mayankmalik263/agent-fleet (MIT license, branch `master`,
   tags `v0.1.0` = milestone-1 prototype, `v0.2.0` = local MVP).
 - **Stack:** Python 3.12 + uv (FastAPI 0.165, SQLAlchemy 2.1, Alembic 1.20, Pydantic 2, MCP SDK 2.3), SQLite (WAL);
@@ -176,8 +178,19 @@ When the user asks you to run or record an orchestration:
     the brief; builders get only website-craft) and a short effects list. Pipeline agents get `--add-dir` for
     the plugin. Not yet seen in a real website run (the user stopped the test run before it started).
     Parts 3 and 5 are planned: `fleet-web` research tool, QA by script.
+  - **Second opinion (ChatGPT through Codex)**: `providers/codex_cli.py` (finds `codex.exe`, also the desktop app's
+    copy in `%LOCALAPPDATA%/OpenAI/Codex/bin/<hash>/`; `ask_codex`: `codex exec` read-only, ephemeral, empty temp
+    folder, tools off with `--disable`, no user config, API keys removed), `second_opinion/` (`review.py` diff +
+    blind prompt, `server.py` MCP server `second-opinion` with 3 tools, in `.mcp.json`). Pipeline:
+    `AGENT_FLEET_SECOND_OPINION` (default true) adds agent `chatgpt-reviewer` beside the code-reviewer. The user
+    picks the model in the plan review (`POST /runs/{id}/plan/approve {second_opinion_model}`, "off" = skip; stored
+    in `plan_json`; no model is stored when Codex is not ready, then there is no ChatGPT review) (task + diff only;
+    a failure never fails the run; its tokens do not count in the Claude budget). Default model: newest `-sol`
+    in Codex's list (`models_cache.json`; its order is not a quality order).
   - **Version 1.0.0** (2026-12-17): all work merged into `master`, tag `v1.0.0`, both pushed to GitHub. v0.x = the first versions
     (watch the team); v1 = coding agents. The README describes both (section "Versions").
+  - **Version 1.1.0** (2026-12-24): second opinion from ChatGPT, tag `v1.1.0`. Package versions now match the tag
+    (`pyproject.toml`, `uv.lock`, `main.py`, both `package.json`).
 - **Checks (2026-12-16):** backend ruff + format clean, mypy, all pytest tests pass (1 opt-in real test skipped;
   includes `tests/test_file_change.py`); web lint, typecheck, 93 Vitest tests, 4 Playwright browser tests (`pnpm build && pnpm --filter @agent-fleet/web test:e2e`),
   production build. Real Claude Code runs:
@@ -188,6 +201,26 @@ When the user asks you to run or record an orchestration:
   agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2026-12-24 — Version 1.1.0: committed the second-opinion work in parts and tagged `v1.1.0`. README rewritten at the
+  top ("An orchestration harness for AI agents", "What is new in v1.1", "Why a harness?"), GitHub About text and
+  topics changed to match. Package versions 0.2.0 -> 1.1.0. Checks: 242 backend, 104 web and 4 browser tests pass.
+
+- 2026-12-24 — ChatGPT review on by default, and the plan review asks which ChatGPT model to use (user request).
+  Files: `core/config.py`, `services/plans.py` (`_second_opinion`), `services/runs.py` (`approve_plan`),
+  `api/routes_coding.py`, `schemas/`, `runner/pipeline.py`, `PlanReview.tsx` (`SecondOpinionField`), `lib/api.ts`,
+  tests, docs. All backend and web checks pass; seen in the browser with a demo plan.
+
+- 2026-12-24 — Second opinion from ChatGPT (user request: use the ChatGPT Plus plan, "create an MCP server").
+  New: `providers/codex_cli.py`, `second_opinion/`, `tests/test_second_opinion.py`, `tests/fixtures/fake_codex.py`;
+  changed: `runner/pipeline.py`, `runner/event_mapper.py`, `core/config.py`, `providers/registry.py` (Providers
+  page), plan `second_opinion` flag + `PlanReview.tsx`, `.mcp.json`, `.env.example`, README, SECURITY 3.14, MCP doc.
+  Checks: ruff, mypy, all backend tests, web lint, types, 103 tests. Real check through the MCP server: found a
+  planted bug in 8 s (16k tokens, `gpt-6.1-sol`). Not yet seen in a real planned run.
+
+- 2026-12-18 — Saved the findings of the Reddit research, about 25 research papers and a short code read in
+  `docs/research/2026-12-18-findings.md` (user request: discuss only, no plan, no code). Main code finding:
+  `owned_files` is in the plan but not enforced (build edits are pre-allowed with `acceptEdits`).
 
 - 2026-12-17 — CI fixes after the v1.0.0 push. Ubuntu: the command rules test used `D:/Other`, which is a
   relative name on Linux (now `/other` there; the rule is unchanged). Windows: the flaky end-to-end test.
@@ -388,6 +421,10 @@ When the user asks you to run or record an orchestration:
 - 2026-11-19 — Milestone 1: single MCP server with `runs` / `run_events` in SQLite (now in `legacy/`).
 
 ## Open items
+
+- Second opinion: on by default; not yet seen in a real planned run. The installed Codex
+  (0.162, October) does not offer `gpt-6.2-*` / `gpt-6.3-*` to this account; perhaps a Codex update helps.
+  The diff also has changes that were uncommitted before the run.
 
 - Lean swarm parts 3 and 5 (`docs/plans/2026-12-17-lean-swarm.md`): `fleet-web` (Scrapling + Agent Reach +
   cache) and QA by script with at most one fix round. Not started. Part 4 (website pack) is built but not

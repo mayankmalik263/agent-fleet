@@ -53,6 +53,10 @@ The repository root contains `.mcp.json`:
 Claude Code reads this file when you start `claude` in the repository folder. The `--directory` path is
 relative, so start Claude Code in the repository root.
 
+`.mcp.json` also registers `second-opinion` (`agent-fleet-second-opinion`, package `agent_fleet/second_opinion/`):
+a separate stdio server that asks a ChatGPT model through the user's Codex login. It does not use the database
+and records nothing in runs. See SECURITY.md 3.14.
+
 ### 3.1 Approve the server once
 
 Claude Code does not start a project MCP server until you approve it. Do these steps one time:

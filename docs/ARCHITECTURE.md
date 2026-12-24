@@ -18,7 +18,8 @@ Two paths write the same data model:
 - **Mode B (Claude Code):** a person works in an interactive Claude Code session. Claude calls the
   `agent-fleet` MCP tools to record its own work.
 
-Agent Fleet does not call a model itself. Claude Code does all model work. Agent Fleet supplies the
+Agent Fleet does not call a model API itself. Claude Code does the planning and the building. A ChatGPT model
+can review the result through the user's Codex login. Agent Fleet supplies the
 records, the rules for the records, and the views.
 
 ## 2. The three planes
