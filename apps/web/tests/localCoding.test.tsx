@@ -242,6 +242,13 @@ describe("Plan review", () => {
     ]);
   });
 
+  it("says that the second opinion sends the diff to OpenAI", async () => {
+    mockFetch({ "GET /api/v1/runs/run-1/plan": plan({ stages: [["coder-ui"]], review: true, second_opinion: true }) });
+    renderWithClient(<PlanReview run={reviewRun} />);
+    const order = await screen.findByLabelText("Build order");
+    expect(within(order).getByText(/sends the task and the diff to OpenAI/)).toBeInTheDocument();
+  });
+
   it("shows the agents and briefs, saves a custom agent and approves", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({
@@ -266,6 +273,27 @@ describe("Plan review", () => {
 
     await user.click(screen.getByRole("button", { name: "Approve and start building" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, i]) => String(u).endsWith("/plan/approve") && i?.method === "POST")).toBe(true));
+  });
+
+  it("asks which ChatGPT model reviews the build, with a suggestion and a way to skip", async () => {
+    const user = userEvent.setup();
+    const models = { stages: [["coder-ui"]], second_opinion: true, second_opinion_model: "gpt-b", second_opinion_models: ["gpt-a", "gpt-b"] };
+    const fetchMock = mockFetch({
+      "GET /api/v1/runs/run-1/plan": plan(models),
+      "POST /api/v1/runs/run-1/plan/approve": makeRun({ id: "run-1", status: "queued", coding_mode: true, phase: "build" }),
+    });
+    renderWithClient(<PlanReview run={reviewRun} />);
+    const select = await screen.findByLabelText("Which ChatGPT model gives the second opinion?");
+    expect(select).toHaveValue("gpt-b");
+    await user.selectOptions(select, "off");
+    expect(screen.getByText(/Nothing goes to OpenAI/)).toBeInTheDocument();
+    expect(screen.queryByText("chatgpt-reviewer")).not.toBeInTheDocument();
+    await user.selectOptions(select, "gpt-a");
+    await user.click(screen.getByRole("button", { name: "Approve and start building" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/plan/approve"));
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ second_opinion_model: "gpt-a" });
+    });
   });
 
   it("asks for changes", async () => {

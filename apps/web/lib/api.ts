@@ -160,8 +160,11 @@ export const api = {
     apiFetch<FolderCheck>(`${v1}/workspace/git-init`, { method: "POST", body: JSON.stringify({ path }) }),
   recentFolders: () => apiFetch<string[]>(`${v1}/workspace/recent`),
   plan: (id: string) => apiFetch<PlanRead>(`${v1}/runs/${encodeURIComponent(id)}/plan`),
-  approvePlan: (id: string) =>
-    apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/approve`, { method: "POST" }),
+  approvePlan: (id: string, secondOpinionModel = "") =>
+    apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/approve`, {
+      method: "POST",
+      body: JSON.stringify({ second_opinion_model: secondOpinionModel }),
+    }),
   revisePlan: (id: string, message: string) =>
     apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/revise`, {
       method: "POST",

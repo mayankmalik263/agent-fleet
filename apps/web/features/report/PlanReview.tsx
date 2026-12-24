@@ -71,7 +71,7 @@ function AgentCard({ runId, agent, canSave }: { runId: string; agent: AgentSpecR
 }
 
 /** The order in which Agent Fleet starts the agents after approval (no orchestrator waits meanwhile). */
-function BuildOrder({ stages, review }: { stages: string[][]; review: boolean }) {
+function BuildOrder({ stages, review, secondOpinion }: { stages: string[][]; review: boolean; secondOpinion: boolean }) {
   return (
     <div aria-label="Build order">
       <h4 className="af-label mb-1">Build order</h4>
@@ -86,6 +86,12 @@ function BuildOrder({ stages, review }: { stages: string[][]; review: boolean })
           <li>
             <span className="font-mono text-fg">code-reviewer</span>
             <span className="text-fg-3"> (one fix round if it finds a real bug)</span>
+          </li>
+        ) : null}
+        {secondOpinion ? (
+          <li>
+            <span className="font-mono text-fg">chatgpt-reviewer</span>
+            <span className="text-fg-3"> (second opinion: sends the task and the diff to OpenAI through your Codex login)</span>
           </li>
         ) : null}
       </ol>
@@ -131,7 +137,7 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
           </ul>
         </div>
       ) : null}
-      {plan.stages?.length ? <BuildOrder stages={plan.stages} review={plan.review !== false} /> : null}
+      {plan.stages?.length ? <BuildOrder stages={plan.stages} review={plan.review !== false} secondOpinion={plan.second_opinion === true} /> : null}
       <div>
         <h4 className="af-label mb-1.5">Agents ({plan.agents.length})</h4>
         <ul className="flex flex-col gap-2">
@@ -153,6 +159,40 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
   );
 }
 
+/** Which ChatGPT model gives the second opinion at the end of the build. */
+function SecondOpinionField({ plan, value, onChange }: { plan: PlanRead; value: string | null; onChange: (model: string) => void }) {
+  if (plan.second_opinion_problem) {
+    return <p className="text-[12px] text-fg-3">No second opinion from ChatGPT in this run. {plan.second_opinion_problem}</p>;
+  }
+  if (!plan.second_opinion_models?.length) return null;
+  const chosen = value ?? plan.second_opinion_model ?? "";
+  return (
+    <div className="flex flex-col gap-1">
+      <label className="text-[12px] text-fg" htmlFor={`second-opinion-${plan.run_id}`}>
+        Which ChatGPT model gives the second opinion?
+      </label>
+      <select
+        id={`second-opinion-${plan.run_id}`}
+        className="af-input max-w-xs"
+        value={chosen}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {plan.second_opinion_models.map((model) => (
+          <option key={model} value={model}>
+            {model === plan.second_opinion_model ? `${model} (suggested)` : model}
+          </option>
+        ))}
+        <option value="off">No second opinion in this run</option>
+      </select>
+      <p className="text-[12px] text-fg-3">
+        {chosen === "off"
+          ? "Nothing goes to OpenAI. Only the Claude code-reviewer checks the build."
+          : "At the end, your task and the code changes go to OpenAI through your Codex login. It uses your ChatGPT plan."}
+      </p>
+    </div>
+  );
+}
+
 /** The plan of a coding run. While the plan waits for review, it has "Approve" and "Ask for changes". */
 export function PlanReview({ run }: { run: RunRead }) {
   // A quick run has no plan to review; the phase label above says so.
@@ -166,12 +206,14 @@ function PlanReviewSection({ run }: { run: RunRead }) {
   const queryClient = useQueryClient();
   const [changes, setChanges] = useState("");
   const [asking, setAsking] = useState(false);
+  // null: the user did not touch the choice, so the suggested model is used.
+  const [secondModel, setSecondModel] = useState<string | null>(null);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.snapshot(run.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.plan(run.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.runsAll });
   };
-  const approve = useMutation({ mutationFn: () => api.approvePlan(run.id), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: () => api.approvePlan(run.id, secondModel ?? plan.data?.second_opinion_model ?? ""), onSuccess: refresh });
   const revise = useMutation({
     mutationFn: () => api.revisePlan(run.id, changes.trim()),
     onSuccess: () => {
@@ -208,7 +250,7 @@ function PlanReviewSection({ run }: { run: RunRead }) {
         </p>
       ) : plan.data ? (
         reviewing ? (
-          <PlanDetails run={run} plan={plan.data} />
+          <PlanDetails run={run} plan={secondModel === "off" ? { ...plan.data, second_opinion: false } : plan.data} />
         ) : (
           <details>
             <summary className="cursor-pointer text-[12px] text-fg-2">
@@ -222,6 +264,7 @@ function PlanReviewSection({ run }: { run: RunRead }) {
       ) : null}
       {reviewing ? (
         <div className="mt-3 flex flex-col gap-2 border-t border-line-soft pt-3">
+          {plan.data ? <SecondOpinionField plan={plan.data} value={secondModel} onChange={setSecondModel} /> : null}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"

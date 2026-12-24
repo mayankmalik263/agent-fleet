@@ -292,6 +292,14 @@ export interface PlanRead {
   stages?: string[][];
   /** True: a code-reviewer checks the build at the end (one fix round). */
   review?: boolean;
+  /** True: the task and the diff also go to a ChatGPT model (OpenAI) for a second review. */
+  second_opinion?: boolean;
+  /** The chosen ChatGPT model, or the suggested one before approval ("off": skipped). */
+  second_opinion_model?: string;
+  /** The choices while the plan waits for review. */
+  second_opinion_models?: string[];
+  /** Why ChatGPT cannot review now, for example "Codex is not signed in". */
+  second_opinion_problem?: string | null;
   agents: AgentSpecRead[];
   git_branch: string | null;
 }
