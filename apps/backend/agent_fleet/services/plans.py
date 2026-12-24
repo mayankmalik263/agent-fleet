@@ -20,6 +20,7 @@ from ..core.errors import ValidationFailedError
 from ..core.redaction import redact_text
 from ..core.time import utcnow
 from ..models import Run, RunAgentSpec
+from ..providers.codex_cli import NO_SECOND_OPINION, cached_codex, choose_model
 from ..repositories import scoped
 from ..runner.agent_defs import AgentDefinition, load_definitions, saved_agents_dir, to_markdown
 from ..runner.coding_rules import CODING_RULES
@@ -341,6 +342,23 @@ class PlanService:
         )
         return run
 
+    def _second_opinion(self, run: Run, plan: dict[str, Any]) -> dict[str, Any]:
+        """The ChatGPT review for the plan screen: the choices before approval, the choice after it."""
+        settings = get_settings()
+        if not settings.second_opinion or not plan.get("review", True):
+            return {}
+        if run.phase != RunPhase.PLAN_REVIEW.value:
+            model = str(plan.get("second_opinion_model") or "")
+            return {"second_opinion": bool(model) and model != NO_SECOND_OPINION, "second_opinion_model": model}
+        info = cached_codex()
+        if not info.ready:
+            return {"second_opinion_problem": " ".join(info.problems)}
+        try:
+            model = choose_model("", info, settings)
+        except ValueError as exc:
+            return {"second_opinion_problem": str(exc)}
+        return {"second_opinion": True, "second_opinion_model": model, "second_opinion_models": info.models or [model]}
+
     def read(self, run_id: str) -> dict[str, Any]:
         run = scoped.get_run(self.session, self.workspace_id, run_id)
         plan = run.plan_json or {}
@@ -376,6 +394,7 @@ class PlanService:
             "questions": plan.get("questions") or [],
             "stages": plan_stages(run, self.specs(run.id)),
             "review": bool(plan.get("review", True)),
+            **self._second_opinion(run, plan),
             "agents": agents,
             "git_branch": run.git_branch,
         }

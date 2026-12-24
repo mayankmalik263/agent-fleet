@@ -292,8 +292,18 @@ class PlanRead(BaseModel):
     # The build order: stages run one after another, the agents of one stage at the same time.
     stages: list[list[str]] = []
     review: bool = True
+    # True: the task and the diff also go to a ChatGPT model (OpenAI) for a blind review.
+    second_opinion: bool = False
+    second_opinion_model: str = ""  # the user's choice, or the suggested model before approval
+    second_opinion_models: list[str] = []  # the choices while the plan waits for review
+    second_opinion_problem: str | None = None  # why ChatGPT cannot review now
     agents: list[AgentSpecRead]
     git_branch: str | None
+
+
+class PlanApprove(BaseModel):
+    # A ChatGPT model for the blind review, "off" to skip it, or empty for the suggested model.
+    second_opinion_model: str = Field(default="", max_length=64)
 
 
 class FolderCheckRequest(BaseModel):

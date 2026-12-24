@@ -14,6 +14,7 @@ from ..schemas import (
     ApprovalRead,
     FolderCheckRead,
     FolderCheckRequest,
+    PlanApprove,
     PlanRead,
     PlanRevise,
     RunRead,
@@ -81,8 +82,9 @@ def get_plan(run_id: str, db: DB, workspace_id: WorkspaceId) -> dict[str, Any]:
 
 
 @router.post("/runs/{run_id}/plan/approve", response_model=RunRead)
-def approve_plan(run_id: str, db: WriteDB, workspace_id: WorkspaceId) -> Run:
-    run = RunService(db, workspace_id, EventSource.API).approve_plan(run_id)
+def approve_plan(run_id: str, db: WriteDB, workspace_id: WorkspaceId, body: PlanApprove | None = None) -> Run:
+    model = body.second_opinion_model if body else ""
+    run = RunService(db, workspace_id, EventSource.API).approve_plan(run_id, model)
     db.commit()
     return run
 

@@ -33,6 +33,7 @@ from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL, TASK_TERMINAL
 from ..core.time import utcnow
 from ..database import session_scope
 from ..models import Agent, Run, Task
+from ..providers.codex_cli import CODEX_PROVIDER
 from ..repositories import scoped
 from ..services.agents import AgentService, safe_name
 from ..services.events import EventService
@@ -424,7 +425,7 @@ class StreamMapper:
         total = session.execute(
             select(
                 func.coalesce(func.sum(func.coalesce(Agent.input_tokens, 0) + func.coalesce(Agent.output_tokens, 0)), 0)
-            ).where(Agent.run_id == run_id)
+            ).where(Agent.run_id == run_id, Agent.provider != CODEX_PROVIDER)  # the budget is for Claude tokens
         ).scalar_one()
         run.tokens_used = int(total)
         budget = run.token_budget

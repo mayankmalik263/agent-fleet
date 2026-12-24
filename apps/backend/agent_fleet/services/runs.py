@@ -26,6 +26,7 @@ from ..core.redaction import redact_text
 from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL, TASK_TERMINAL, check_run_transition
 from ..core.time import utcnow
 from ..models import Agent, AgentMessage, ApprovalRequest, Run, RunEvent, Task
+from ..providers.codex_cli import NO_SECOND_OPINION, cached_codex, choose_model
 from ..repositories import scoped
 from .events import EventService
 from .workspace_paths import resolve_workspace_path, run_folder
@@ -286,9 +287,25 @@ class RunService:
         run.waiting_since = None
 
     # ---------- coding runs: plan review ----------
-    def approve_plan(self, run_id: str) -> Run:
-        """The user approved the plan: queue the build phase. The runner resumes the planning session."""
+    def approve_plan(self, run_id: str, second_opinion_model: str = "") -> Run:
+        """The user approved the plan: queue the build phase. second_opinion_model: the ChatGPT model
+        for the blind review, "off" to skip it, or empty for the default."""
         run = self._plan_review_run(run_id)
+        choice = second_opinion_model.strip().lower()
+        plan = dict(run.plan_json or {})
+        plan.pop("second_opinion_model", None)
+        settings = get_settings()
+        if choice == NO_SECOND_OPINION:
+            plan["second_opinion_model"] = choice
+        elif settings.second_opinion and plan.get("review", True):
+            info = cached_codex()
+            try:
+                if info.ready:
+                    plan["second_opinion_model"] = choose_model(choice, info, settings)
+            except ValueError as exc:
+                if choice:
+                    raise ValidationFailedError(str(exc), details={"field": "second_opinion_model"}) from exc
+        run.plan_json = plan
         run.phase = RunPhase.BUILD.value
         run.attempt_count = 0
         self.events.emit(

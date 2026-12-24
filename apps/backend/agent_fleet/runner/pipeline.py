@@ -10,6 +10,9 @@ write files get ONE fix round and the testers check once more. Then Agent Fleet 
 from the agents' reports. No orchestrator session waits during the build (lean swarm plan, part 2), so the
 expensive planning model is used only for the plan.
 
+A ChatGPT model that the user picks with the plan reviews the diff at the same time as the code-reviewer. It is
+a blind review: it gets the task and the diff, not the agents' reports. If it fails, the run goes on.
+
 Stop, the token budget and the usage limit stop every running session at once.
 """
 
@@ -22,13 +25,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..core.enums import AgentStatus, EventSource, EventType, MessageType, RunPhase, RunStatus, TaskStatus
+from sqlalchemy.orm import Session
+
+from ..core.enums import (
+    AgentStatus,
+    EventSource,
+    EventType,
+    MessageType,
+    ProviderName,
+    RunPhase,
+    RunStatus,
+    TaskStatus,
+)
 from ..core.redaction import redact_text
 from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL
 from ..database import session_scope
 from ..models import Agent, Run, Task
 from ..providers.base import ExecutionOutcome, ExecutionRequest
 from ..providers.claude_code import ClaudeCodeLocalRuntime
+from ..providers.codex_cli import CODEX_PROVIDER, NO_SECOND_OPINION, CodexAnswer, ask_codex, cached_codex, choose_model
+from ..second_opinion.review import ReviewError, collect_change, review_prompt
 from ..services import skills as skill_service
 from ..services.agents import AgentService
 from ..services.events import EventService
@@ -51,6 +67,7 @@ log = logging.getLogger("agent_fleet.runner.pipeline")
 # The lease is renewed at most this often, however many sessions run at the same time.
 LEASE_EVERY = 2.0
 REVIEWER = "code-reviewer"
+SECOND_REVIEWER = "chatgpt-reviewer"
 SUMMARY_REPORT_CHARS = 700
 LISTING_LINES = 150
 LISTING_SCAN_MAX = 5_000
@@ -119,6 +136,7 @@ class PipelineSetup:
     jobs: dict[str, AgentJob]
     stages: list[list[str]]
     reviewer: AgentJob | None
+    second_model: str | None  # the ChatGPT model of the blind review; None: no such review
 
 
 @dataclass
@@ -230,6 +248,7 @@ def prepare_pipeline(runner: "Runner", run_id: str) -> PipelineSetup | None:
                 .id
             )
         stages = plan_stages(run, specs)
+        second = (run.plan_json or {}).get("second_opinion_model")  # none when Codex was not ready at approval
         if run.status == RunStatus.PLANNING:
             RunService(s, runner.workspace_id, EventSource.RUNNER).transition(
                 run, RunStatus.RUNNING, "Agent Fleet runs the approved plan"
@@ -255,12 +274,17 @@ def prepare_pipeline(runner: "Runner", run_id: str) -> PipelineSetup | None:
             jobs=jobs,
             stages=stages,
             reviewer=reviewer,
+            second_model=second if settings.second_opinion and second != NO_SECOND_OPINION else None,
         )
 
 
 def needs_fix(report: str) -> bool:
     """True when the code-reviewer's verdict asks for fixes ("Verdict: fix 1, 2 first.")."""
     return "verdict: fix" in report.lower()
+
+
+def _verdict(report: str) -> str:
+    return next((ln.strip() for ln in reversed(report.splitlines()) if "verdict" in ln.lower()), "")
 
 
 class BuildPipeline:
@@ -279,6 +303,7 @@ class BuildPipeline:
         self.reports: list[tuple[str, str]] = []
         self.results: list[AgentResult] = []
         self.review: AgentResult | None = None
+        self.second: AgentResult | None = None  # the ChatGPT review; never fails the run
         self.fixed = False
 
     # ------------------------------------------------------------------ flow
@@ -290,9 +315,13 @@ class BuildPipeline:
                 if not ok:
                     break
             if ok and self.setup.reviewer is not None:
-                await self._stage([self.setup.reviewer], review=True)
-                if self.review and self.review.success and needs_fix(self.review.report):
-                    await self._fix_round(self.review.report)
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(self._stage([self.setup.reviewer], review=True))
+                    if self.setup.second_model:
+                        group.create_task(self._second_opinion())
+                reviews = [r for r in (self.review, self.second) if r and r.success and needs_fix(r.report)]
+                if reviews and self.review and self.review.success:
+                    await self._fix_round("\n\n".join(f"[{r.name}]\n{r.report.strip()[:6_000]}" for r in reviews))
         finally:
             await asyncio.to_thread(self._finish)
 
@@ -321,11 +350,15 @@ class BuildPipeline:
         if not writers:
             return
         self.fixed = True
-        text = review_report.strip()[:6_000]
+        blind = (
+            f"The {SECOND_REVIEWER} saw only the diff: check each finding in the code, and skip the wrong ones. "
+            if f"[{SECOND_REVIEWER}]" in review_report
+            else ""
+        )
         fix = (
-            'FIX ROUND: the code-reviewer checked the build and asks for fixes. Fix only its "Must fix" '
+            'FIX ROUND: a reviewer checked the build and asks for fixes. Fix only the "Must fix" '
             "findings that concern YOUR files, with the smallest change, and run the checks of your brief again. "
-            f"Change nothing else. This is the only fix round.\n\nTHE REVIEW\n{text}\n\n"
+            f"{blind}Change nothing else. This is the only fix round.\n\nTHE REVIEW\n{review_report}\n\n"
         )
         if not await self._stage(writers, extra=fix, suffix="fix"):
             return
@@ -335,6 +368,64 @@ class BuildPipeline:
                 "results.\n\n"
             )
             await self._stage(testers, extra=again, suffix="recheck")
+
+    # ------------------------------------------------------------------ the second opinion
+    async def _second_opinion(self) -> None:
+        """The blind review by a ChatGPT model. Every problem ends in self.second, never in a failed run."""
+        settings = self.runner.settings
+        info = await asyncio.to_thread(cached_codex)
+        try:
+            model = choose_model(self.setup.second_model or "", info, settings) if info.ready else ""
+            problem = " ".join(info.problems)
+            change = None if problem else await asyncio.to_thread(collect_change, self.setup.cwd)
+        except (ValueError, ReviewError) as exc:
+            model, problem, change = "", str(exc), None
+        if change is None or not change.files:
+            self.second = AgentResult(SECOND_REVIEWER, False, error=problem or "There is no change to review.")
+            await asyncio.to_thread(self._notice, f"No second opinion from ChatGPT: {self.second.error}")
+            return
+        sent = f"Files sent to OpenAI: {', '.join(change.files[:40])}"
+        if change.left_out:
+            sent += f"\nNot sent: {', '.join(change.left_out[:40])}"
+        job = AgentJob(
+            name=SECOND_REVIEWER,
+            role=REVIEWER,
+            model=model,
+            description="Second opinion: a ChatGPT model reviews the diff without the agents' reports.",
+            role_prompt=f"Blind review of the task and the diff.\n{sent}",
+            tools=[],
+            skills=[],
+            writes=False,
+        )
+        started = await asyncio.to_thread(self._start_agent, job, job.name, [], "", CODEX_PROVIDER)
+        if started is None:
+            return
+        agent_id, task_id, _ = started
+        prompt = review_prompt(await asyncio.to_thread(self._task_text), change)
+        answer = await ask_codex(prompt, model=model, settings=settings, installation=info, keep_going=self._keep_going)
+        self.second = AgentResult(job.name, answer.ok, answer.text, answer.error, answer.cancelled)
+        await asyncio.to_thread(self._end_second, agent_id, task_id, self.second, answer)
+
+    def _task_text(self) -> str:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id)
+            return run.task_description if run else ""
+
+    def _notice(self, text: str) -> None:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id)
+            if run is not None:
+                EventService(s).emit(run, EventType.EXECUTION_NOTICE, text[:500], source=EventSource.RUNNER)
+
+    def _end_second(self, agent_id: str, task_id: str, result: AgentResult, answer: CodexAnswer) -> None:
+        with session_scope(self.runner.factory) as s:
+            run = s.get(Run, self.run_id, populate_existing=True)
+            agent = s.get(Agent, agent_id)
+            if run is None or agent is None or run.status in RUN_TERMINAL:
+                return
+            # ChatGPT tokens: shown for this agent, not counted in the run's Claude budget (event_mapper).
+            agent.input_tokens, agent.output_tokens = answer.input_tokens, answer.output_tokens
+            self._close_agent(s, run, agent_id, task_id, result)
 
     # ------------------------------------------------------------------ one agent
     async def _session(self, job: AgentJob, reports: list[tuple[str, str]], extra: str, suffix: str) -> AgentResult:
@@ -398,7 +489,12 @@ class BuildPipeline:
         )
 
     def _start_agent(
-        self, job: AgentJob, label: str, reports: list[tuple[str, str]], extra: str
+        self,
+        job: AgentJob,
+        label: str,
+        reports: list[tuple[str, str]],
+        extra: str,
+        provider: str = ProviderName.CLAUDE_CODE_LOCAL.value,
     ) -> tuple[str, str, str] | None:
         with session_scope(self.runner.factory) as s:
             run = s.get(Run, self.run_id, populate_existing=True)
@@ -412,6 +508,7 @@ class BuildPipeline:
                 job.model,
                 self.setup.root_id,
                 status=AgentStatus.RUNNING,
+                provider=provider,
                 external_ref=f"pipeline:{label}",
                 enforce_capacity=False,
                 idempotency_key=f"pipeline:{label}:agent",
@@ -460,30 +557,34 @@ class BuildPipeline:
             )
             if run.status in RUN_TERMINAL:
                 return
-            agent = s.get(Agent, agent_id)
-            if agent is not None and agent.status not in AGENT_TERMINAL:
-                AgentService(s, self.runner.workspace_id, EventSource.RUNNER).update_status(
-                    run.id,
-                    agent_id,
-                    AgentStatus.COMPLETED if result.success else AgentStatus.FAILED,
-                    message=f"{result.name} {'finished' if result.success else 'failed'}",
-                    idempotency_key=f"pipeline:{result.name}:agent-end",
-                )
-            tasks = TaskService(s, self.runner.workspace_id, EventSource.RUNNER)
-            task = s.get(Task, task_id)
-            report = redact_text(result.report, SUBAGENT_RESULT_CHARS) if result.report else ""
-            if task is not None and result.success:
-                tasks.submit_result(run.id, task_id, agent_id, report)
-                MessageService(s, self.runner.workspace_id, EventSource.RUNNER).send(
-                    run.id,
-                    agent_id,
-                    report,
-                    message_type=MessageType.RESULT,
-                    receiver_agent_id=self.setup.root_id,
-                    idempotency_key=f"pipeline:{result.name}:result",
-                )
-            elif task is not None:
-                tasks.update_status(run.id, task_id, TaskStatus.FAILED, error_message=(result.error or "")[:1_000])
+            self._close_agent(s, run, agent_id, task_id, result)
+
+    def _close_agent(self, s: Session, run: Run, agent_id: str, task_id: str, result: AgentResult) -> None:
+        """Write the end of an agent: its status, its task and its report."""
+        agent = s.get(Agent, agent_id)
+        if agent is not None and agent.status not in AGENT_TERMINAL:
+            AgentService(s, self.runner.workspace_id, EventSource.RUNNER).update_status(
+                run.id,
+                agent_id,
+                AgentStatus.COMPLETED if result.success else AgentStatus.FAILED,
+                message=f"{result.name} {'finished' if result.success else 'failed'}",
+                idempotency_key=f"pipeline:{result.name}:agent-end",
+            )
+        tasks = TaskService(s, self.runner.workspace_id, EventSource.RUNNER)
+        task = s.get(Task, task_id)
+        report = redact_text(result.report, SUBAGENT_RESULT_CHARS) if result.report else ""
+        if task is not None and result.success:
+            tasks.submit_result(run.id, task_id, agent_id, report)
+            MessageService(s, self.runner.workspace_id, EventSource.RUNNER).send(
+                run.id,
+                agent_id,
+                report,
+                message_type=MessageType.RESULT,
+                receiver_agent_id=self.setup.root_id,
+                idempotency_key=f"pipeline:{result.name}:result",
+            )
+        elif task is not None:
+            tasks.update_status(run.id, task_id, TaskStatus.FAILED, error_message=(result.error or "")[:1_000])
 
     # ------------------------------------------------------------------ stop checks
     def _stopped(self) -> bool:
@@ -568,10 +669,12 @@ class BuildPipeline:
             text = text.replace("\n", "\n  ")
             lines.append(f"- **{result.name}**: {text}")
         if self.review is not None:
-            verdict = next(
-                (ln.strip() for ln in reversed(self.review.report.splitlines()) if "verdict" in ln.lower()), ""
-            )
-            lines += ["", f"Review: {verdict or 'see the code-reviewer report above.'}"]
+            lines += ["", f"Review: {_verdict(self.review.report) or 'see the code-reviewer report above.'}"]
+            if self.second is not None and self.second.success:
+                verdict = _verdict(self.second.report) or "no clear verdict."
+                lines += [f"Second opinion (ChatGPT): {verdict}", "", self.second.report.strip()[:3_000], ""]
+            elif self.second is not None:
+                lines.append(f"Second opinion (ChatGPT): not available. {self.second.error}")
             if self.fixed:
                 lines.append("The coders fixed the review findings in one fix round.")
         changed = self._changed_files()
