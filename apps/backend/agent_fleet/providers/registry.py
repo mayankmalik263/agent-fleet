@@ -5,6 +5,7 @@ from ..core.config import get_settings
 from ..core.enums import ProviderConnectionStatus, ProviderName
 from .base import ProviderHealth
 from .claude_cli import cached_detect
+from .codex_cli import CODEX_PROVIDER, cached_codex
 
 
 def claude_code_health(refresh: bool = False) -> ProviderHealth:
@@ -62,5 +63,32 @@ def anthropic_api_health() -> ProviderHealth:
     )
 
 
+def codex_health(refresh: bool = False) -> ProviderHealth:
+    """Codex gives second opinions only. It never runs an orchestration."""
+    info = cached_codex(refresh)
+    settings = get_settings()
+    if info.ready:
+        status = ProviderConnectionStatus.CONNECTED
+        message = "Ready: ChatGPT models can give a second opinion through your Codex login."
+    else:
+        signed_out = info.found and not info.logged_in
+        status = (
+            ProviderConnectionStatus.AUTHENTICATION_REQUIRED if signed_out else ProviderConnectionStatus.DISCONNECTED
+        )
+        message = "Optional. " + " ".join(info.problems)
+    return ProviderHealth(
+        provider=CODEX_PROVIDER,
+        label="ChatGPT second opinion (Codex)",
+        status=status,
+        message=message,
+        local_mode_supported=True,
+        details={
+            "version": info.version,
+            "models": ", ".join(info.models),
+            "review_of_planned_runs": "on" if settings.second_opinion else "off",
+        },
+    )
+
+
 def all_providers(refresh: bool = False) -> list[ProviderHealth]:
-    return [claude_code_health(refresh), anthropic_api_health()]
+    return [claude_code_health(refresh), codex_health(refresh), anthropic_api_health()]

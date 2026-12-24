@@ -77,6 +77,17 @@ class Settings(BaseSettings):
     # Size limit for one copied skill folder.
     skill_max_mb: int = Field(default=20, ge=1, le=500)
 
+    # Second opinion from a ChatGPT model through the user's Codex login (see providers/codex_cli.py).
+    # On (default): planned coding runs also send the task and the diff to OpenAI for a blind review. The user
+    # picks the model, or skips the review, when they approve the plan. Without a signed-in Codex nothing is sent.
+    # The second-opinion MCP server does not need this switch.
+    second_opinion: bool = True
+    codex_path: str | None = None
+    # Empty: the newest coding model that Codex lists for the account.
+    second_opinion_model: str = ""
+    second_opinion_effort: str = "medium"
+    second_opinion_timeout_seconds: int = Field(default=600, ge=30, le=3600)
+
     # Commercial use of the local Claude Code connector stays off until provider terms are reviewed.
     commercial_mode: bool = False
 

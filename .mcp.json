@@ -11,6 +11,18 @@
         "agent-fleet-mcp"
       ],
       "env": {}
+    },
+    "second-opinion": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "--directory",
+        "apps/backend",
+        "agent-fleet-second-opinion"
+      ],
+      "env": {}
     }
   }
 }

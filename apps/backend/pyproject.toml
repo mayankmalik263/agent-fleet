@@ -18,6 +18,7 @@ dependencies = [
 [project.scripts]
 agent-fleet-api = "agent_fleet.main:run"
 agent-fleet-mcp = "agent_fleet.mcp.server:main"
+agent-fleet-second-opinion = "agent_fleet.second_opinion.server:main"
 agent-fleet-runner = "agent_fleet.runner.main:main"
 agent-fleet-db = "agent_fleet.database.migrate:main"
 agent-fleet-hook = "agent_fleet.integrations.claude_hooks:main"
