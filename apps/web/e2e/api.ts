@@ -1,6 +1,7 @@
 // A stand-in for the Agent Fleet API: every request to it is answered in the browser with test data.
 import type { Page, Request } from "@playwright/test";
 import type { RunRead } from "@/lib/types";
+import { workbenchRoutes } from "../tests/workbench.fixtures";
 import { makeRun, makeRunListItem, makeSnapshot, makeSystemStatus, messages, RUN_ID } from "../tests/fixtures";
 
 export const API = "http://127.0.0.1:8420";
@@ -8,7 +9,7 @@ export const API = "http://127.0.0.1:8420";
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "content-type",
-  "access-control-allow-methods": "GET,POST,OPTIONS",
+  "access-control-allow-methods": "GET,POST,PATCH,OPTIONS",
 };
 
 export const finishedRun: RunRead = makeRun({
@@ -47,6 +48,7 @@ export async function mockApi(page: Page, run: RunRead = finishedRun, extra: Rec
       : p,
   );
   const routes: Record<string, unknown> = {
+    ...workbenchRoutes(),
     "GET /api/v1/runs": { items: [makeRunListItem({ ...run })], total: 1, limit: 50, offset: 0 },
     [`GET /api/v1/runs/${RUN_ID}/snapshot`]: makeSnapshot({ run }),
     [`GET /api/v1/runs/${RUN_ID}/messages`]: { items: messages, total: messages.length, limit: 500, offset: 0 },
@@ -64,7 +66,7 @@ export async function mockApi(page: Page, run: RunRead = finishedRun, extra: Rec
       return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "text/event-stream" }, body: "event: end\ndata: {}\n\n" });
     }
     const key = `${request.method()} ${url.pathname}`;
-    if (request.method() === "POST") {
+    if (request.method() === "POST" && url.pathname !== "/api/v1/accounts/seed") {
       log.posts.push({ path: url.pathname, body: request.postDataJSON() });
       if (key in extra) {
         return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "application/json" }, body: JSON.stringify(extra[key]) });
