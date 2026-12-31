@@ -42,7 +42,7 @@ export function RunsView() {
 
   return (
     <>
-      <PageHeader label="Run history" title="Runs" description="All runs in this workspace. Open a run to rebuild its network and timeline from the stored events.">
+      <PageHeader label="One plans, the others build" title="Team runs" description="You approve the plan first. Then the agents work together, and you see each one live.">
         <button type="button" className="af-btn af-btn-primary" onClick={() => setNewRunOpen(true)}>
           <Plus aria-hidden size={13} /> New Run
         </button>

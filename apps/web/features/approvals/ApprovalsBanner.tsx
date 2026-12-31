@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { queryKeys, useAppConfig, usePendingApprovals } from "@/hooks/queries";
 import { api, errorMessage } from "@/lib/api";
 import type { ApprovalRead } from "@/lib/types";
+import { AccountQuestion, isAccountQuestion } from "./AccountQuestion";
 
 /** The text of the command or tool use that waits for approval. */
 export function approvalCommand(approval: ApprovalRead): string {
@@ -83,7 +84,9 @@ function useAttention(approvals: ApprovalRead[]) {
       seen.current.add(approval.id);
       if ("Notification" in window && Notification.permission === "granted") {
         const note = new Notification("Agent Fleet needs your approval", {
-          body: `${approval.agent_name ?? "An agent"} wants to run: ${approvalCommand(approval).slice(0, 140)}`,
+          body: isAccountQuestion(approval)
+            ? approval.description
+            : `${approval.agent_name ?? "An agent"} wants to run: ${approvalCommand(approval).slice(0, 140)}`,
           tag: `af-approval-${approval.id}`,
         });
         note.onclick = () => window.focus();
@@ -114,7 +117,8 @@ function useAttention(approvals: ApprovalRead[]) {
  */
 export function ApprovalsBanner() {
   const config = useAppConfig();
-  const enabled = config.data?.local_coding === true;
+  // Also without coding mode: a normal run can ask for another account.
+  const enabled = config.data !== undefined;
   const pending = usePendingApprovals(enabled);
   const approvals = pending.data ?? [];
   useAttention(approvals);
@@ -135,13 +139,17 @@ export function ApprovalsBanner() {
     <section
       aria-label="Approvals"
       role="region"
-      className="max-h-[60vh] shrink-0 overflow-y-auto border-b border-orange/50 bg-orange/10 px-4 py-2"
+      className="mx-4 mb-3 max-h-[60vh] shrink-0 overflow-y-auto rounded-[20px] border border-yellow/45 bg-panel px-4 py-3"
       data-testid="approvals-banner"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-[13px] font-semibold text-fg">
-          <ShieldAlert aria-hidden size={15} className="text-orange" />
-          {approvals.length === 1 ? "1 command waits for your approval" : `${approvals.length} commands wait for your approval`}
+          <ShieldAlert aria-hidden size={15} className="text-yellow" />
+          {approvals.some(isAccountQuestion)
+            ? `Needs you, ${approvals.length}`
+            : approvals.length === 1
+              ? "1 command waits for your approval"
+              : `${approvals.length} commands wait for your approval`}
         </h2>
         {permission === "default" ? (
           <button
@@ -154,9 +162,9 @@ export function ApprovalsBanner() {
         ) : null}
       </div>
       <ul className="mt-2 flex flex-col gap-2">
-        {approvals.map((approval) => (
-          <ApprovalItem key={approval.id} approval={approval} now={now} />
-        ))}
+        {approvals.map((approval) =>
+          isAccountQuestion(approval) ? <AccountQuestion key={approval.id} approval={approval} /> : <ApprovalItem key={approval.id} approval={approval} now={now} />,
+        )}
       </ul>
     </section>
   );

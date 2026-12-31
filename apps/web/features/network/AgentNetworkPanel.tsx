@@ -19,7 +19,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { eventLink } from "@/lib/events";
 import { toMs } from "@/lib/format";
 import { currentActions } from "@/lib/formation";
-import { buildGraph, cardsPerRow, FIT_PADDING, type FormationEdge, type FormationNode, type PlannedAgent } from "@/lib/graph";
+import { buildGraph, cardsPerRow, type FormationEdge, type FormationNode, type PlannedAgent } from "@/lib/graph";
 import type { AgentRead, EventRead, TaskRead } from "@/lib/types";
 import { AgentNode, FinalNode, FormationEdgeComponent, PlannedNode } from "./AgentNode";
 import { NetworkLegend } from "./NetworkLegend";
@@ -81,6 +81,9 @@ function useWidth(): [number, (el: HTMLElement | null) => void] {
   return [width, setEl];
 }
 
+/** Free space around the graph. One plain number left no space at the sides of a wide team. */
+const FIT_SPACE = { x: "24px", y: "16px" } as const;
+
 function FormationCanvas(props: AgentNetworkPanelProps & { follow: boolean; width: number }) {
   const { agents, tasks, events, runEnded, live, selectedAgentId, onSelectAgent, waiting, planned, final, simple = false, follow, width } = props;
   // A wide team wraps into rows, so the cards stay readable in a narrow panel.
@@ -134,7 +137,7 @@ function FormationCanvas(props: AgentNetworkPanelProps & { follow: boolean; widt
   const nodeCount = graph.nodes.length;
   useEffect(() => {
     if (nodeCount === 0 || !follow) return;
-    const fit = () => void fitView({ padding: FIT_PADDING, duration: 300, maxZoom: 1.1 });
+    const fit = () => void fitView({ padding: FIT_SPACE, duration: 300, maxZoom: 1.1 });
     const frame = requestAnimationFrame(fit);
     // Once more after the cards are measured and have slid to their new slots (500 ms transition).
     const later = window.setTimeout(fit, SETTLE_MS);
@@ -163,7 +166,7 @@ function FormationCanvas(props: AgentNetworkPanelProps & { follow: boolean; widt
       nodesConnectable={false}
       edgesFocusable={false}
       fitView
-      fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1.1 }}
+      fitViewOptions={{ padding: FIT_SPACE, maxZoom: 1.1 }}
       minZoom={0.2}
       maxZoom={1.75}
       forceColorMode={theme}

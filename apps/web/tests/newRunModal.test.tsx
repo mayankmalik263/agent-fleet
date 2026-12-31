@@ -26,9 +26,8 @@ describe("New Run modal", () => {
       "POST /api/v1/runs": () => ({ status: 201, body: makeRun({ id: "new-run", status: "queued" }) }),
     });
     expect(await screen.findByText(/Local Claude Code is connected and a runner is online/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Execution provider")).toHaveValue("claude_code_local");
-    expect(screen.getByRole("option", { name: "Anthropic API (unavailable)" })).toBeDisabled();
-    expect(screen.getByText("Anthropic API: Planned extension point.")).toBeInTheDocument();
+    // No account is connected in Agent Fleet: the usual Claude sign-in does the run.
+    expect(screen.getByText("The Claude sign-in of this computer")).toBeInTheDocument();
 
     const submit = screen.getByRole("button", { name: "Start run" });
     expect(submit).toBeDisabled();

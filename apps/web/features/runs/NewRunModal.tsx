@@ -7,8 +7,11 @@ import { queryKeys, useAppConfig, useSystemStatus } from "@/hooks/queries";
 import { api, ApiError, errorMessage } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import type { CodingSize, FolderCheck, ModelAlias, PermissionPolicy, RunCreate, RunRead } from "@/lib/types";
+import { AccountSelect } from "@/components/workbench/AccountPicker";
+import { useAccounts } from "@/hooks/workbench";
+import type { AccountChoice } from "@/lib/workbench";
 import { FolderField } from "./FolderField";
-import { API_PROVIDER, RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
+import { RuntimeAvailability, runtimeProblems } from "./RuntimeAvailability";
 
 /** Ready-made task texts for common jobs. The [part in brackets] is selected so the user can type over it. */
 export const STARTERS: { label: string; text: string }[] = [
@@ -75,6 +78,8 @@ interface NewRunModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (run: RunRead) => void;
+  /** Text and folder from the home page. */
+  initial?: { description: string; folder: string };
 }
 
 function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: ReactNode; children: ReactNode }) {
@@ -95,14 +100,15 @@ const CODING_SIZES: { value: CodingSize; label: string; text: string }[] = [
   { value: "plan", label: "Plan first", text: "Opus reads the project and plans a team. You review the plan first." },
 ];
 
-function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
-  const ids = { title: useId(), desc: useId(), provider: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId(), limit: useId(), coding: useId() };
+function NewRunForm({ onClose, onCreated, initial }: Omit<NewRunModalProps, "open">) {
+  const ids = { title: useId(), desc: useId(), path: useId(), model: useId(), policy: useId(), max: useId(), confirm: useId(), web: useId(), limit: useId(), coding: useId() };
   const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [workspacePath, setWorkspacePath] = useState("");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [workspacePath, setWorkspacePath] = useState(initial?.folder ?? "");
   const config = useAppConfig();
   const localCoding = config.data?.local_coding === true;
-  const [codingMode, setCodingMode] = useState(false);
+  // Text from the home page with a folder is a job for that project.
+  const [codingMode, setCodingMode] = useState(!!initial?.folder);
   const [codingSize, setCodingSize] = useState<CodingSize>("auto");
   const [folderCheck, setFolderCheck] = useState<FolderCheck | null>(null);
   const onFolderCheck = useCallback((check: FolderCheck | null) => setFolderCheck(check), []);
@@ -132,7 +138,6 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   const queryClient = useQueryClient();
   // Fetch a fresh runtime status each time the modal opens.
   const system = useSystemStatus({ refetchInterval: false });
-  const apiProvider = system.data?.providers.find((p) => p.provider === API_PROVIDER);
   const runtime = runtimeProblems(system.data);
 
   const mutation = useMutation({
@@ -145,6 +150,14 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
   });
 
   const coding = localCoding && codingMode;
+  // One agent does a quick job, so any account can do it. A plan needs Claude.
+  const known = useAccounts().data;
+  const [account, setAccount] = useState<AccountChoice | null>(null);
+  const anyTool = coding && codingSize === "quick";
+  const accounts = (known?.accounts ?? []).filter((a) => a.can_plan || anyTool);
+  const picked = accounts.find((a) => a.id === account?.account_id);
+  const usual = accounts.find((a) => a.id === known?.roles[anyTool ? "builder" : "planner"]?.account_id);
+  const otherTool = picked !== undefined && !picked.can_plan;
   const workspaceEdit = coding || policy === "workspace_edit";
   // Without a path the run edits only its own empty folder, so no confirmation is needed.
   const ownFolder = workspaceEdit && workspacePath.trim() !== "";
@@ -165,7 +178,8 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
       execution_provider: "claude_code_local",
       workspace_path: workspacePath.trim() || null,
       // Coding runs without a picked model: the API uses Sonnet for quick runs and the default for planned runs.
-      orchestrator_model: coding && pickedModel === null ? null : model,
+      orchestrator_model: otherTool ? account?.model || null : coding && pickedModel === null ? null : model,
+      ...(picked ? { account_id: picked.id } : {}),
       permission_policy: coding ? "workspace_edit" : policy,
       max_concurrent_agents: maxAgents,
       confirm_workspace_edit: ownFolder && confirmEdit,
@@ -268,24 +282,30 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
         />
       </Field>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field
-          label="Execution provider"
-          htmlFor={ids.provider}
-          hint={apiProvider ? `Anthropic API: ${apiProvider.message}` : "Anthropic API is not available in local mode."}
-        >
-          <select id={ids.provider} className="af-input" value="claude_code_local" onChange={() => undefined}>
-            <option value="claude_code_local">Local Claude Code</option>
-            <option value="anthropic_api" disabled>
-              Anthropic API (unavailable)
-            </option>
-          </select>
-        </Field>
+        <div className="flex flex-col gap-1">
+          <span className="text-[12px] font-medium text-fg">{anyTool ? "Account" : "Account of the planner"}</span>
+          {accounts.length ? (
+            <AccountSelect
+              name="this run"
+              accounts={accounts}
+              value={picked ? account : null}
+              autoEngine={usual?.engine}
+              auto={usual ? `Automatic (${usual.label})` : "Automatic"}
+              onChange={setAccount}
+            />
+          ) : (
+            <span className="text-[12px] text-fg-2">The Claude sign-in of this computer</span>
+          )}
+          <span className="text-[11px] text-fg-3">
+            {anyTool ? "One agent does the job with this account." : "You choose the accounts of the other agents when you check the plan."}
+          </span>
+        </div>
         <Field
           label="Model (orchestrator)"
           htmlFor={ids.model}
           hint={coding && pickedModel === null ? "Quick runs use Sonnet unless you pick a model here." : undefined}
         >
-          <select id={ids.model} className="af-input" value={model} onChange={(e) => setModel(e.target.value as ModelAlias)}>
+          <select id={ids.model} className="af-input" disabled={otherTool} value={model} onChange={(e) => setModel(e.target.value as ModelAlias)}>
             <option value="opus">Opus (plans best, uses more of your limit)</option>
             <option value="sonnet">Sonnet</option>
             <option value="haiku">Haiku</option>
@@ -441,10 +461,10 @@ function NewRunForm({ onClose, onCreated }: Omit<NewRunModalProps, "open">) {
 }
 
 /** Modal form for POST /api/v1/runs. */
-export function NewRunModal({ open, onClose, onCreated }: NewRunModalProps) {
+export function NewRunModal({ open, onClose, onCreated, initial }: NewRunModalProps) {
   return (
     <Modal open={open} onClose={onClose} title="New Run" description="Queue a run for the local runner. The orchestrator plans and delegates the work." width={640}>
-      {open ? <NewRunForm onClose={onClose} onCreated={onCreated} /> : null}
+      {open ? <NewRunForm onClose={onClose} onCreated={onCreated} initial={initial} /> : null}
     </Modal>
   );
 }
