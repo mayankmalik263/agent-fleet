@@ -247,14 +247,27 @@ APPROVAL_TEXT = """Some commands wait for the user's approval in the dashboard (
 commands). Wait for the answer. Never send the same command again while it waits or after a denial."""
 
 
+REFUSED_TEXT = """Nobody can answer you during this work. Your tool refuses some commands (Git changes, deleting files,
+unknown commands). Do not try to go around a refusal: do the rest, and name the command in your report."""
+
+
 def _branch_text(run: Run) -> str:
     if run.git_branch:
         return f"Agent Fleet made the Git branch {run.git_branch}. All work happens on it."
     return "The folder is not a Git repository, so changes cannot be undone with Git. Work carefully."
 
 
-def build_quick_prompt(run: Run, earlier: list[Run] | None = None) -> str:
-    """A quick coding run: one session does the task itself, without planning or subagents."""
+def build_quick_prompt(run: Run, earlier: list[Run] | None = None, *, own_tools: bool = True) -> str:
+    """A quick coding run: one session does the task itself, without planning or subagents.
+    own_tools: the session has Agent Fleet's tools (Claude Code). The other tools only give their answer."""
+    ending = "a short chat answer with what changed, the files, the"
+    if own_tools:
+        approval, commit = APPROVAL_TEXT, COMMIT_TEXT
+        finish = f"Finish with complete_run(run_id, final_summary): {ending}"
+        fail = " Use fail_run only when nothing\n   useful was done."
+    else:
+        approval, commit = REFUSED_TEXT, "Do not commit and do not push: the user checks the branch and commits."
+        finish, fail = f"Your last message is the answer that the user reads: {ending}", ""
     folder = run.workspace_path or "the run's own new folder"
     return f"""You do a small coding task in an Agent Fleet run (run_id {run.id}). The dashboard records your work.
 
@@ -267,12 +280,11 @@ HOW TO WORK
 3. Make the change and its tests, then run the project's whole test suite (or a quick check if there are
    no tests).
 4. {QUICK_CHECK}
-5. {APPROVAL_TEXT}
-6. {COMMIT_TEXT}
-7. Finish with complete_run(run_id, final_summary): a short chat answer with what changed, the files, the
+5. {approval}
+6. {commit}
+7. {finish}
    commands and their real results, the branch, your assumptions where the task was not explicit, and what
-   is still open. Use fail_run only when nothing
-   useful was done.
+   is still open.{fail}
 Do not put secrets or hidden reasoning in tool arguments.
 
 {CODING_RULES}
@@ -291,8 +303,11 @@ def build_agent_prompt(
     skills: list[str],
     reports: list[tuple[str, str]],
     extra: str = "",
+    *,
+    skill_files: list[str] | None = None,
 ) -> str:
-    """The prompt of one planned agent in the build pipeline: its own session, no orchestrator."""
+    """The prompt of one planned agent in the build pipeline: its own session, no orchestrator.
+    skill_files: the agent runs on another tool than Claude Code, so it reads its skills as files."""
     folder = run.workspace_path or "the run's own folder (your working directory)"
     plan = run.plan_json or {}
     skill_text = (
@@ -300,6 +315,9 @@ def build_agent_prompt(
         if skills
         else ""
     )
+    if skill_files is not None:
+        skill_text = "- read these guides before you start: " + ", ".join(skill_files) + "\n" if skill_files else ""
+    approval = APPROVAL_TEXT if skill_files is None else REFUSED_TEXT
     blocks: list[str] = []
     used = 0
     for agent, report in reversed(reports):
@@ -321,7 +339,7 @@ Agent Fleet records your work; do not report progress.
 
 - project folder (your working directory): {folder}
 - {_branch_text(run)}
-{budget_text(run)}{skill_text}- {APPROVAL_TEXT}
+{budget_text(run)}{skill_text}- {approval}
 - Do not commit and do not push: the user checks the branch and commits.
 - Other agents hand over their work through files in the project folder. Read the files your brief names.
 

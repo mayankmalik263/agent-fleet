@@ -11,27 +11,40 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from sqlalchemy.orm import Session, sessionmaker
 
 from ..core.config import Settings, get_settings
-from ..core.enums import AgentStatus, EventSource, EventType, PermissionPolicy, RunPhase, RunStatus
+from ..core.enums import (
+    AgentStatus,
+    EventSource,
+    EventType,
+    PermissionPolicy,
+    ProviderName,
+    RunPhase,
+    RunStatus,
+)
+from ..core.errors import AgentFleetError
 from ..core.redaction import redact_text
 from ..core.state_machine import RUN_TERMINAL
 from ..database import session_scope
-from ..models import LOCAL_WORKSPACE_ID, Run
+from ..engines import Mode, SessionRequest
+from ..models import LOCAL_WORKSPACE_ID, Agent, Run
 from ..providers.base import ExecutionOutcome, ExecutionRequest
-from ..providers.claude_cli import ClaudeInstallation, cached_detect
+from ..providers.claude_cli import ClaudeInstallation, cached_detect, find_executable
 from ..providers.claude_code import ClaudeCodeLocalRuntime
 from ..services import skills as skill_service
 from ..services.agents import AgentService
 from ..services.approvals import paused_seconds
 from ..services.events import EventService
 from ..services.queue import RunQueue
-from ..services.runs import MAX_DESCRIPTION, RunService
+from ..services.routing import Route, load_route, model_alias
+from ..services.runs import MAX_DESCRIPTION, MODEL_ALIASES, RunService
 from ..services.workspace_paths import git_executable, run_folder
 from .agent_defs import AgentDefinition, agents_json, load_definitions
+from .engine_session import run_engine_agent
 from .event_mapper import AUTH_ERRORS, StreamMapper
 from .pipeline import BuildPipeline, prepare_pipeline, project_listing, write_scripts_snapshot
 from .policy import MCP_SERVER_NAME, RUN_SCRAPLING_TOOLS, SCRAPLING_SERVER_NAME
@@ -41,6 +54,7 @@ from .prompt import (
     build_quick_prompt,
     build_revision_prompt,
 )
+from .switching import ask_for_account, out_of_room
 
 # Wait before the second Claude Code check when the first one failed.
 DETECT_RETRY_SECONDS = 3.0
@@ -161,57 +175,23 @@ class Runner:
 
     # ------------------------------------------------------------------ one run
     async def execute(self, run_id: str) -> None:
-        mapper: StreamMapper | None = None
-        outcome: ExecutionOutcome | None = None
         try:
-            info = await asyncio.to_thread(self.detector)
-            if not info.ready and info.found:
-                # The check can fail once when the claude command answers with empty output (for example while
-                # another Claude Code process ends). Check again before the run fails.
-                await asyncio.sleep(DETECT_RETRY_SECONDS)
-                info = await asyncio.to_thread(self.detector)
-            if not info.ready:
-                await asyncio.to_thread(self._fail, run_id, "Claude Code is not ready. " + " ".join(info.problems))
+            route = await asyncio.to_thread(self._route, run_id)
+            command = await self._claude_command(run_id, route)
+            if command is None:
                 return
-            command = self.claude_command or [str(info.executable)]
             pipeline = await asyncio.to_thread(prepare_pipeline, self, run_id)
             if pipeline is not None:
                 # A planned coding build: Agent Fleet runs the plan itself, one short session per agent.
                 await BuildPipeline(self, pipeline, command).run()
                 return
-            prepared = await asyncio.to_thread(self._prepare, run_id)
-            if prepared is None:
-                return
-            request, root_agent_id, agent_models = prepared
-            request.paused_seconds = lambda: self._paused.get(run_id, 0.0)
-            mapper = StreamMapper(self.factory, self.workspace_id, run_id, root_agent_id, agent_models)
-            runtime = ClaudeCodeLocalRuntime(command, self.settings, on_parse_issue=mapper.note_parse_issue)
-            outcome = await runtime.execute(
-                request,
-                on_message=lambda m: asyncio.to_thread(mapper.handle, m),
-                keep_going=lambda: self._keep_going_checked(run_id, mapper),
-            )
-            if request.resume_session_id and not outcome.success and _resume_failed(outcome, runtime):
-                # The earlier session cannot be resumed (for example its file was removed): start a new one
-                # with the approved plan in the prompt.
-                await asyncio.to_thread(
-                    self._note, run_id, "The planning session could not be resumed; a new session starts"
-                )
-                retry = await asyncio.to_thread(self._prepare, run_id, False)
-                if retry is not None:
-                    request = retry[0]
-                    request.paused_seconds = lambda: self._paused.get(run_id, 0.0)
-                    runtime = ClaudeCodeLocalRuntime(command, self.settings, on_parse_issue=mapper.note_parse_issue)
-                    outcome = await runtime.execute(
-                        request,
-                        on_message=lambda m: asyncio.to_thread(mapper.handle, m),
-                        keep_going=lambda: self._keep_going_checked(run_id, mapper),
-                    )
-            await asyncio.to_thread(self._finish, run_id, outcome, mapper)
+            await self._one_session_run(run_id, route, command)
         except asyncio.CancelledError:
             log.warning("runner stopping; failing run %s", run_id)
             await asyncio.to_thread(self._fail, run_id, "The runner was stopped while the run was active.")
             raise
+        except AgentFleetError as exc:
+            await asyncio.to_thread(self._fail, run_id, exc.message)
         except OSError as exc:
             await asyncio.to_thread(self._fail, run_id, f"Claude Code could not be started: {exc.strerror or exc}")
         except Exception as exc:
@@ -220,7 +200,124 @@ class Runner:
         finally:
             self._paused.pop(run_id, None)
 
-    def _prepare(self, run_id: str, allow_resume: bool = True) -> tuple[ExecutionRequest, str, dict[str, str]] | None:
+    def _route(self, run_id: str) -> Route | None:
+        """The account of the run's own session (the planner, or the one agent of a quick run)."""
+        with session_scope(self.factory) as s:
+            run = s.get(Run, run_id)
+            if run is None or run.account_id is None:
+                return None
+            model = "" if run.orchestrator_model == "default" else run.orchestrator_model
+            return load_route(s, self.workspace_id, {"account_id": run.account_id, "model": model})
+
+    async def _claude_command(self, run_id: str, route: Route | None) -> list[str] | None:
+        """The claude command. The usual sign-in is checked first; an account with its own sign-in reports its
+        own problem when its session starts."""
+        if route is not None and not route.usual_claude:
+            return self.claude_command or [find_executable(self.settings) or "claude"]
+        info = await asyncio.to_thread(self.detector)
+        if not info.ready and info.found:
+            # The check can fail once when the claude command answers with empty output (for example while
+            # another Claude Code process ends). Check again before the run fails.
+            await asyncio.sleep(DETECT_RETRY_SECONDS)
+            info = await asyncio.to_thread(self.detector)
+        if not info.ready:
+            await asyncio.to_thread(self._fail, run_id, "Claude Code is not ready. " + " ".join(info.problems))
+            return None
+        return self.claude_command or [str(info.executable)]
+
+    async def _one_session_run(self, run_id: str, route: Route | None, command: list[str]) -> None:
+        """A normal run, the planning phase, or a quick run. At a limit the user chooses who goes on."""
+        first = True
+        while True:
+            prepared = await asyncio.to_thread(self._prepare, run_id, first, route)
+            if prepared is None:
+                return
+            mapper = StreamMapper(self.factory, self.workspace_id, run_id, prepared[1], prepared[2])
+            if not first:
+                mapper.before = await asyncio.to_thread(self._tokens_of, prepared[1])
+            outcome = await self._session(run_id, route, command, prepared[0], mapper, allow_retry=first)
+            limited = mapper.state.usage_limit_reached is None and out_of_room(outcome, mapper.state.api_errors)
+            if route is None or not limited or not await self._keep_going_checked(run_id, mapper):
+                break
+            must_plan = await asyncio.to_thread(self._must_plan, run_id)
+            keep_going = partial(self._keep_going_checked, run_id, mapper)
+            chosen = await ask_for_account(self, run_id, route, "orchestrator", keep_going, must_plan=must_plan)
+            if chosen is None:
+                break
+            route, first = chosen, False
+            await asyncio.to_thread(self._move, run_id, chosen)
+        await asyncio.to_thread(self._finish, run_id, outcome, mapper, route)
+
+    async def _session(
+        self,
+        run_id: str,
+        route: Route | None,
+        command: list[str],
+        request: ExecutionRequest,
+        mapper: StreamMapper,
+        *,
+        allow_retry: bool,
+    ) -> ExecutionOutcome:
+        keep_going = partial(self._keep_going_checked, run_id, mapper)
+        if route is not None and not route.claude:
+            asked = SessionRequest(
+                request.prompt,
+                request.cwd,
+                mode=Mode.EDIT,
+                model=route.model,
+                web=request.web_access,
+                timeout_seconds=request.timeout_seconds,
+            )
+            return await run_engine_agent(
+                route, asked, mapper, keep_going, asyncio.Lock(), lambda: self._paused.get(run_id, 0.0)
+            )
+
+        async def start(request: ExecutionRequest) -> tuple[ExecutionOutcome, ClaudeCodeLocalRuntime]:
+            request.paused_seconds = lambda: self._paused.get(run_id, 0.0)
+            request.config_dir = route.ref.home if route else None
+            runtime = ClaudeCodeLocalRuntime(command, self.settings, on_parse_issue=mapper.note_parse_issue)
+            outcome = await runtime.execute(
+                request, on_message=lambda m: asyncio.to_thread(mapper.handle, m), keep_going=keep_going
+            )
+            return outcome, runtime
+
+        outcome, runtime = await start(request)
+        if allow_retry and request.resume_session_id and not outcome.success and _resume_failed(outcome, runtime):
+            # The earlier session cannot be resumed (for example its file was removed): start a new one
+            # with the approved plan in the prompt.
+            await asyncio.to_thread(
+                self._note, run_id, "The planning session could not be resumed; a new session starts"
+            )
+            again = await asyncio.to_thread(self._prepare, run_id, False, route)
+            if again is not None:
+                outcome, _ = await start(again[0])
+        return outcome
+
+    def _tokens_of(self, agent_id: str) -> tuple[int, int]:
+        with session_scope(self.factory) as s:
+            agent = s.get(Agent, agent_id)
+            return (agent.input_tokens or 0, agent.output_tokens or 0) if agent else (0, 0)
+
+    def _must_plan(self, run_id: str) -> bool:
+        with session_scope(self.factory) as s:
+            run = s.get(Run, run_id)
+            return run is not None and not run.quick_run
+
+    def _move(self, run_id: str, route: Route) -> None:
+        """The run goes on with another account: its model names change with the tool."""
+        with session_scope(self.factory) as s:
+            run = s.get(Run, run_id)
+            if run is None:
+                return
+            run.account_id = route.ref.id
+            if route.claude and run.orchestrator_model not in MODEL_ALIASES:
+                run.orchestrator_model = "sonnet"
+            elif not route.claude:
+                run.orchestrator_model = route.model[:64] or "default"
+
+    def _prepare(
+        self, run_id: str, allow_resume: bool = True, route: Route | None = None
+    ) -> tuple[ExecutionRequest, str, dict[str, str]] | None:
         with session_scope(self.factory) as s:
             run = s.get(Run, run_id)
             if run is None or run.status in RUN_TERMINAL:
@@ -237,13 +334,18 @@ class Runner:
                     run.id,
                     "orchestrator",
                     "orchestrator",
-                    run.orchestrator_model,
+                    model_alias(run.orchestrator_model),
                     None,
                     status=AgentStatus.RUNNING,
+                    provider=route.provider if route else ProviderName.CLAUDE_CODE_LOCAL.value,
+                    account_label=route.ref.label if route else None,
                     external_ref="root",
                     idempotency_key="runner:root-agent",
                 )
                 root_id = root.id
+            elif route is not None and (known := s.get(Agent, root_id)) is not None:
+                known.provider, known.account_label = route.provider, route.ref.label
+                known.model_alias = model_alias(run.orchestrator_model)
 
             if run.coding_mode:
                 profile = "build" if run.phase == RunPhase.BUILD.value else "planning"
@@ -253,7 +355,8 @@ class Runner:
             mcp_path = run_dir / "mcp.json"
             mcp_path.write_text(json.dumps(mcp_config, indent=2), encoding="utf-8")
             if run.coding_mode:
-                return self._prepare_coding(s, run, root_id, defs, run_dir, cwd, mcp_path, allow_resume)
+                own_tools = route is None or route.claude
+                return self._prepare_coding(s, run, root_id, defs, run_dir, cwd, mcp_path, allow_resume, own_tools)
             agents_path = run_dir / "agents.json"
             agents_path.write_text(agents_json(defs), encoding="utf-8")
 
@@ -326,6 +429,7 @@ class Runner:
         cwd: Path,
         mcp_path: Path,
         allow_resume: bool,
+        own_tools: bool,
     ) -> tuple[ExecutionRequest, str, dict[str, str]]:
         """Planning phase: read-only session that defines agents and proposes a plan. Build phase of a quick
         run: one session with the approval tool."""
@@ -355,7 +459,8 @@ class Runner:
             write_scripts_snapshot(run_dir, cwd)
             agents_path.write_text("{}", encoding="utf-8")  # no subagents, so no definitions in its context
             earlier = RunService(s, self.workspace_id, EventSource.RUNNER).thread(run.id)[:-1]
-            return request(build_quick_prompt(run, earlier), run.permission_policy, coding_build=True), root_id, {}
+            quick = build_quick_prompt(run, earlier, own_tools=own_tools)
+            return request(quick, run.permission_policy, coding_build=True), root_id, {}
 
         # Planning phase (first plan, or a revision the user asked for).
         agents_path.write_text(agents_json(defs), encoding="utf-8")
@@ -432,7 +537,8 @@ class Runner:
                 self._paused[run_id] = paused_seconds(run)
             return ok
 
-    def _finish(self, run_id: str, outcome: ExecutionOutcome, mapper: StreamMapper) -> None:
+    def _finish(self, run_id: str, outcome: ExecutionOutcome, mapper: StreamMapper, route: Route | None = None) -> None:
+        tool = route.engine.name if route else "Claude Code"
         with session_scope(self.factory) as s:
             run = s.get(Run, run_id, populate_existing=True)
             if run is None:
@@ -451,7 +557,7 @@ class Runner:
             events.emit(
                 run,
                 EventType.EXECUTION_SESSION_ENDED,
-                f"Claude Code session ended (exit code {outcome.exit_code})",
+                f"{tool} session ended (exit code {outcome.exit_code})",
                 source=EventSource.RUNNER,
                 agent_id=run.root_agent_id,
                 payload={
@@ -489,17 +595,18 @@ class Runner:
                 return
             if run.status not in RUN_TERMINAL:
                 if outcome.success:
-                    text = (outcome.result_text or "").strip() or "Claude Code finished without a final text result."
+                    text = (outcome.result_text or "").strip() or f"{tool} finished without a final text result."
                     summary = redact_text(text, MAX_DESCRIPTION - 100)  # room for the truncation note
                     if run.status == RunStatus.PLANNING:
                         service.transition(run, RunStatus.RUNNING, "Claude Code session is running")
                     service.complete(run.id, summary)
-                    events.emit(
-                        run,
-                        EventType.EXECUTION_NOTICE,
-                        "The orchestrator did not call complete_run; the final Claude Code result was used",
-                        source=EventSource.RUNNER,
-                    )
+                    if route is None or route.claude:  # the other tools have no complete_run
+                        events.emit(
+                            run,
+                            EventType.EXECUTION_NOTICE,
+                            "The orchestrator did not call complete_run; the final Claude Code result was used",
+                            source=EventSource.RUNNER,
+                        )
                 else:
                     run.error_message = mapper.state.usage_limit_reached or explain_failure(
                         outcome, mapper.state.api_errors

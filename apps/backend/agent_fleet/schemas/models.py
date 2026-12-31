@@ -51,8 +51,14 @@ class RunCreate(BaseModel):
     task_description: str = Field(min_length=1, max_length=20_000)
     execution_provider: ProviderName = ProviderName.CLAUDE_CODE_LOCAL
     workspace_path: str | None = Field(default=None, max_length=1_000)
-    orchestrator_model: Literal["opus", "sonnet", "haiku"] | None = Field(
-        default=None, description="Default: AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL"
+    orchestrator_model: str | None = Field(
+        default=None,
+        max_length=64,
+        description="opus, sonnet or haiku; for a quick run on another tool, a model of that tool. "
+        "Default: AGENT_FLEET_DEFAULT_ORCHESTRATOR_MODEL",
+    )
+    account_id: str | None = Field(
+        default=None, max_length=36, description="The account of the planner or of the quick run. Default: its role"
     )
     coding_mode: bool = Field(
         default=False,
@@ -133,6 +139,7 @@ class RunRead(ORM):
     workspace_path: str | None
     permission_policy: PermissionPolicy
     orchestrator_model: str
+    account_id: str | None = None
     max_concurrent_agents: int
     web_access: bool
     retry_of_run_id: str | None
@@ -172,6 +179,7 @@ class AgentRead(ORM):
     role: str
     model_alias: str
     provider: str
+    account_label: str | None = None
     parent_agent_id: str | None
     status: AgentStatus
     current_task_id: str | None
@@ -297,13 +305,27 @@ class PlanRead(BaseModel):
     second_opinion_model: str = ""  # the user's choice, or the suggested model before approval
     second_opinion_models: list[str] = []  # the choices while the plan waits for review
     second_opinion_problem: str | None = None  # why ChatGPT cannot review now
+    # {agent name: {"account_id", "model", "label", "engine"}}: who does which job.
+    routing: dict[str, dict[str, Any]] = {}
     agents: list[AgentSpecRead]
     git_branch: str | None
+
+
+class AgentRoute(BaseModel):
+    account_id: str = Field(max_length=36)
+    model: str = Field(default="", max_length=120)
+
+
+class AccountSwitch(BaseModel):
+    account_id: str = Field(max_length=36)
+    model: str = Field(default="", max_length=120)
 
 
 class PlanApprove(BaseModel):
     # A ChatGPT model for the blind review, "off" to skip it, or empty for the suggested model.
     second_opinion_model: str = Field(default="", max_length=64)
+    # The agents whose account or model the user changed: {agent name: {"account_id", "model"}}.
+    routing: dict[str, AgentRoute] = Field(default_factory=dict, max_length=40)
 
 
 class FolderCheckRequest(BaseModel):

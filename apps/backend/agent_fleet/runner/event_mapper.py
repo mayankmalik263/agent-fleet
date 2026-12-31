@@ -232,6 +232,8 @@ class StreamMapper:
         self.delegations: dict[str, str] = {}  # Agent tool_use_id -> subagent agent id
         self.delegation_tasks: dict[str, str] = {}  # Agent tool_use_id -> task id
         self.usage: dict[str, dict[str, tuple[int, int]]] = {}  # agent id -> message id -> (input, output)
+        # The tokens of this agent's earlier sessions in this run (another account goes on with the same agent).
+        self.before = (0, 0)
 
     # ------------------------------------------------------------------ entry point
     def handle(self, message: dict[str, Any]) -> None:
@@ -396,8 +398,9 @@ class StreamMapper:
             max(seen_in, num("input_tokens") + num("cache_creation_input_tokens") + num("cache_read_input_tokens")),
             max(seen_out, num("output_tokens")),
         )
-        agent.input_tokens = sum(v[0] for v in per_agent.values())
-        agent.output_tokens = sum(v[1] for v in per_agent.values())
+        before = self.before if agent.id == self.root_agent_id else (0, 0)
+        agent.input_tokens = before[0] + sum(v[0] for v in per_agent.values())
+        agent.output_tokens = before[1] + sum(v[1] for v in per_agent.values())
         self._token_total(session, agent.run_id)
 
     def _exact_usage(self, session: Session, usage: dict[str, Any]) -> None:
@@ -413,8 +416,8 @@ class StreamMapper:
             return int(value) if isinstance(value, int | float) and value >= 0 else 0
 
         total_in = num("input_tokens") + num("cache_creation_input_tokens") + num("cache_read_input_tokens")
-        agent.input_tokens = max(agent.input_tokens or 0, total_in)
-        agent.output_tokens = max(agent.output_tokens or 0, num("output_tokens"))
+        agent.input_tokens = max(agent.input_tokens or 0, self.before[0] + total_in)
+        agent.output_tokens = max(agent.output_tokens or 0, self.before[1] + num("output_tokens"))
         self._token_total(session, agent.run_id)
 
     def _token_total(self, session: Session, run_id: str) -> None:
@@ -425,7 +428,7 @@ class StreamMapper:
         total = session.execute(
             select(
                 func.coalesce(func.sum(func.coalesce(Agent.input_tokens, 0) + func.coalesce(Agent.output_tokens, 0)), 0)
-            ).where(Agent.run_id == run_id, Agent.provider != CODEX_PROVIDER)  # the budget is for Claude tokens
+            ).where(Agent.run_id == run_id, Agent.provider != CODEX_PROVIDER)  # not the blind review
         ).scalar_one()
         run.tokens_used = int(total)
         budget = run.token_budget

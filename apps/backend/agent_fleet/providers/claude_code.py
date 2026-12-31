@@ -81,6 +81,8 @@ class ClaudeCodeLocalRuntime:
     ) -> ExecutionOutcome:
         args = build_args(self.command, request, self.settings)
         env = child_env(self.settings)
+        if request.config_dir:
+            env["CLAUDE_CONFIG_DIR"] = request.config_dir
         env["CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS"] = str(request.max_concurrent_agents)
         # Subagents must run in the foreground. A background subagent returns at once ("Async agent
         # launched"), so the orchestrator cannot wait for its result and the dashboard cannot see its end.

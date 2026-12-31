@@ -15,7 +15,8 @@ Scenario comes from FAKE_CLAUDE_SCENARIO:
               asks the approval tool (as Claude Code does for permission prompts) about an allowed command
               and a command that waits for the user; the code-reviewer answers with FAKE_REVIEW_VERDICT
               (default "Ship."); FAKE_FAIL_AGENT names an agent whose session fails.
-              FAKE_CLAUDE_ARGS_FILE: append {"args", "prompt"} of each start (JSON lines).
+              FAKE_CLAUDE_ARGS_FILE: append {"args", "prompt", "home"} of each start (JSON lines).
+              FAKE_FULL_HOME: the sign-in folder whose account has no room left.
 """
 
 import asyncio
@@ -172,7 +173,14 @@ async def coding(prompt: str) -> None:
 
     if os.environ.get("FAKE_CLAUDE_ARGS_FILE"):
         with open(os.environ["FAKE_CLAUDE_ARGS_FILE"], "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"args": ARGS, "prompt": prompt}) + "\n")
+            home = os.environ.get("CLAUDE_CONFIG_DIR", "")
+            fh.write(json.dumps({"args": ARGS, "prompt": prompt, "home": home}) + "\n")
+    if os.environ.get("FAKE_FULL_HOME") and os.environ.get("CLAUDE_CONFIG_DIR", "").endswith(
+        os.environ["FAKE_FULL_HOME"]
+    ):
+        init()
+        print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "You've hit your limit"}))
+        sys.exit(1)
     server = json.load(open(arg("--mcp-config"), encoding="utf-8"))["mcpServers"]["agent-fleet"]
     run_id = server["env"]["AGENT_FLEET_RUN_ID"]
     params = StdioServerParameters(command=server["command"], args=server["args"], env=server["env"])

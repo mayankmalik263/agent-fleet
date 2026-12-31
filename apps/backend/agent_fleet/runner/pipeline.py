@@ -21,7 +21,7 @@ import json
 import logging
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -40,6 +40,7 @@ from ..core.enums import (
 from ..core.redaction import redact_text
 from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL
 from ..database import session_scope
+from ..engines import Mode, SessionRequest
 from ..models import Agent, Run, Task
 from ..providers.base import ExecutionOutcome, ExecutionRequest
 from ..providers.claude_code import ClaudeCodeLocalRuntime
@@ -50,14 +51,17 @@ from ..services.agents import AgentService
 from ..services.events import EventService
 from ..services.messages import MessageService
 from ..services.plans import PlanService, plan_stages, writes_files
+from ..services.routing import REVIEWER, Route, load_route, model_alias
 from ..services.runs import MAX_DESCRIPTION, RunService, is_quick
 from ..services.tasks import TaskService
 from ..services.workspace_paths import git_executable, run_folder
 from .agent_defs import load_definitions
 from .commands import scripts_snapshot
+from .engine_session import run_engine_agent
 from .event_mapper import SUBAGENT_RESULT_CHARS, StreamMapper
 from .policy import EDIT_TOOLS, READ_TOOLS, WEB_TOOLS
 from .prompt import build_agent_prompt
+from .switching import ask_for_account, out_of_room
 
 if TYPE_CHECKING:
     from .worker import Runner
@@ -66,8 +70,12 @@ log = logging.getLogger("agent_fleet.runner.pipeline")
 
 # The lease is renewed at most this often, however many sessions run at the same time.
 LEASE_EVERY = 2.0
-REVIEWER = "code-reviewer"
 SECOND_REVIEWER = "chatgpt-reviewer"
+# For the agent that takes over when an account had no room left.
+GO_ON = (
+    "YOU TAKE OVER: another account started this work and reached its limit. Its changes are in the project folder. "
+    "Look at what is done (for example with git status and git diff), then do only what is missing in the brief.\n\n"
+)
 SUMMARY_REPORT_CHARS = 700
 LISTING_LINES = 150
 LISTING_SCAN_MAX = 5_000
@@ -122,6 +130,7 @@ class AgentJob:
     tools: list[str]
     skills: list[str]
     writes: bool
+    route: Route | None = None  # None: the usual Claude Code sign-in
 
 
 @dataclass
@@ -146,6 +155,8 @@ class AgentResult:
     report: str = ""
     error: str | None = None
     cancelled: bool = False
+    limited: bool = False  # the account has no room left
+    refused: list[str] = field(default_factory=list)  # steps that the tool refused
 
 
 def _job_tools(fields: dict[str, Any], web_access: bool) -> list[str]:
@@ -219,6 +230,10 @@ def prepare_pipeline(runner: "Runner", run_id: str) -> PipelineSetup | None:
                 skills=[],
                 writes=False,
             )
+
+        picks = run.routing_json or {}
+        for job in [*jobs.values(), *([reviewer] if reviewer else [])]:
+            job.route = load_route(s, runner.workspace_id, picks.get(job.name))
 
         mcp_path = run_dir / "mcp_agent.json"
         mcp_path.write_text(json.dumps(runner.mcp_config(run, "agent", scrapling=False), indent=2), encoding="utf-8")
@@ -305,6 +320,9 @@ class BuildPipeline:
         self.review: AgentResult | None = None
         self.second: AgentResult | None = None  # the ChatGPT review; never fails the run
         self.fixed = False
+        # The user said that another account goes on: {full account id: the new route}. It holds for the run.
+        self.moved: dict[str, Route] = {}
+        self.asking = asyncio.Lock()
 
     # ------------------------------------------------------------------ flow
     async def run(self) -> None:
@@ -333,7 +351,7 @@ class BuildPipeline:
 
         async def one(job: AgentJob) -> AgentResult:
             async with limit:
-                return await self._session(job, reports, extra, suffix)
+                return await self._work(job, reports, extra, suffix)
 
         results = await asyncio.gather(*(one(job) for job in jobs))
         for result in results:
@@ -428,8 +446,43 @@ class BuildPipeline:
             self._close_agent(s, run, agent_id, task_id, result)
 
     # ------------------------------------------------------------------ one agent
-    async def _session(self, job: AgentJob, reports: list[tuple[str, str]], extra: str, suffix: str) -> AgentResult:
-        label = f"{job.name}-{suffix}" if suffix else job.name
+    async def _work(self, job: AgentJob, reports: list[tuple[str, str]], extra: str, suffix: str) -> AgentResult:
+        """One agent's job. When its account has no room left, the user chooses the account that goes on."""
+        name = f"{job.name}-{suffix}" if suffix else job.name
+        attempt = 1
+        while True:
+            route = self._current(job.route)
+            label = name if attempt == 1 else f"{name}-{attempt}"
+            result = await self._session(replace(job, route=route), label, reports, extra)
+            if not result.limited or route is None or self._stopped():
+                return result
+            chosen = await self._ask(route, label)
+            if chosen is None:
+                return result
+            attempt += 1
+            if attempt == 2:
+                extra = f"{extra}{GO_ON}"
+
+    def _current(self, route: Route | None) -> Route | None:
+        seen: set[str] = set()
+        while route is not None and route.ref.id in self.moved and route.ref.id not in seen:
+            seen.add(route.ref.id)
+            route = self.moved[route.ref.id]
+        return route
+
+    async def _ask(self, route: Route, label: str) -> Route | None:
+        async with self.asking:  # agents of one stage can reach the limit together: one question is enough
+            now = self._current(route)
+            if now is not None and now.ref.id != route.ref.id:
+                return now
+            chosen = await ask_for_account(self.runner, self.run_id, route, label, self._keep_going)
+            if chosen is not None and chosen.ref.id != route.ref.id:
+                # An account that got work back is not "moved" any more: this keeps the chain free of circles.
+                self.moved.pop(chosen.ref.id, None)
+                self.moved[route.ref.id] = chosen
+            return chosen
+
+    async def _session(self, job: AgentJob, label: str, reports: list[tuple[str, str]], extra: str) -> AgentResult:
         if self._stopped():
             return AgentResult(label, False, cancelled=True)
         started = await asyncio.to_thread(self._start_agent, job, label, reports, extra)
@@ -437,12 +490,32 @@ class BuildPipeline:
             return AgentResult(label, False, cancelled=True)
         agent_id, task_id, prompt = started
         web = bool(set(job.tools) & set(WEB_TOOLS)) and self.setup.mcp_web_path is not None
+        mapper = StreamMapper(
+            self.runner.factory, self.runner.workspace_id, self.run_id, agent_id, {}, agent_session=True
+        )
+        self.mappers.append(mapper)
+        if job.route is not None and not job.route.claude:
+            mode = Mode.EDIT if job.writes or job.role == "tester" else Mode.READ
+            asked = SessionRequest(
+                prompt,
+                self.setup.cwd,
+                mode=mode,
+                model=job.route.model,
+                web=web,
+                timeout_seconds=self.runner.settings.run_timeout_seconds,
+            )
+            outcome = await run_engine_agent(
+                job.route, asked, mapper, self._keep_going, self.lock, lambda: self.runner._paused.get(self.run_id, 0.0)
+            )
+            result = self._result(label, outcome, mapper)
+            await asyncio.to_thread(self._end_agent, agent_id, task_id, result, outcome, mapper, job.route.engine.name)
+            return result
         request = ExecutionRequest(
             run_id=self.run_id,
             workspace_id=self.runner.workspace_id,
             prompt=prompt,
             cwd=self.setup.cwd,
-            model=job.model,
+            model=self._claude_model(job),
             permission_policy=self._policy(),
             mcp_config_path=self.setup.mcp_web_path if web and self.setup.mcp_web_path else self.setup.mcp_path,
             agents_path=self.setup.agents_path,
@@ -455,11 +528,8 @@ class BuildPipeline:
             add_dirs=[self.setup.plugin] if job.skills and self.setup.plugin else [],
             tools=job.tools,
             paused_seconds=lambda: self.runner._paused.get(self.run_id, 0.0),
+            config_dir=job.route.ref.home if job.route else None,
         )
-        mapper = StreamMapper(
-            self.runner.factory, self.runner.workspace_id, self.run_id, agent_id, {}, agent_session=True
-        )
-        self.mappers.append(mapper)
         runtime = ClaudeCodeLocalRuntime(self.command, self.runner.settings, on_parse_issue=mapper.note_parse_issue)
 
         async def on_message(message: dict[str, Any]) -> None:
@@ -479,14 +549,20 @@ class BuildPipeline:
 
         report = (outcome.result_text or "").strip()
         if outcome.success:
-            return AgentResult(label, True, report=report or f"{label} finished without a written report.")
+            text = report or f"{label} finished without a written report."
+            return AgentResult(label, True, report=text, refused=outcome.refused)
         return AgentResult(
             label,
             False,
             report=report,
             error=mapper.state.usage_limit_reached or explain_failure(outcome, mapper.state.api_errors),
             cancelled=outcome.cancelled,
+            limited=mapper.state.usage_limit_reached is None and out_of_room(outcome, mapper.state.api_errors),
         )
+
+    @staticmethod
+    def _claude_model(job: AgentJob) -> str:
+        return job.route.model if job.route and job.route.model else job.model
 
     def _start_agent(
         self,
@@ -500,21 +576,33 @@ class BuildPipeline:
             run = s.get(Run, self.run_id, populate_existing=True)
             if run is None or run.status in RUN_TERMINAL:
                 return None
-            prompt = build_agent_prompt(run, label, job.role_prompt, job.skills, reports, extra)
+            route = job.route
+            guides = None
+            if route is not None and not route.claude:
+                provider = route.provider
+                folder = self.setup.plugin / "skills" if self.setup.plugin else None
+                guides = [str(folder / s.split(":")[-1] / "SKILL.md") for s in job.skills] if folder else []
+                model = model_alias(route.model)
+            else:
+                model = self._claude_model(job)
+            prompt = build_agent_prompt(run, label, job.role_prompt, job.skills, reports, extra, skill_files=guides)
             agent = AgentService(s, self.runner.workspace_id, EventSource.RUNNER).register(
                 run.id,
                 label,
                 job.role,
-                job.model,
+                model,
                 self.setup.root_id,
                 status=AgentStatus.RUNNING,
                 provider=provider,
+                account_label=route.ref.label if route else None,
                 external_ref=f"pipeline:{label}",
                 enforce_capacity=False,
                 idempotency_key=f"pipeline:{label}:agent",
             )
             tasks = TaskService(s, self.runner.workspace_id, EventSource.RUNNER)
-            title = (f"Fix round: {job.description}" if extra else job.description)[:200]
+            kind = "Fix round: " if extra.startswith("FIX ROUND") else "Goes on: " if extra.endswith(GO_ON) else ""
+            kind = "Check again: " if extra.startswith("CHECK AGAIN") else kind
+            title = f"{kind}{job.description}"[:200]
             task = tasks.create(
                 run.id,
                 title,
@@ -535,7 +623,13 @@ class BuildPipeline:
             return agent.id, task.id, prompt
 
     def _end_agent(
-        self, agent_id: str, task_id: str, result: AgentResult, outcome: ExecutionOutcome, mapper: StreamMapper
+        self,
+        agent_id: str,
+        task_id: str,
+        result: AgentResult,
+        outcome: ExecutionOutcome,
+        mapper: StreamMapper,
+        tool: str = "Claude Code",
     ) -> None:
         with session_scope(self.runner.factory) as s:
             run = s.get(Run, self.run_id, populate_existing=True)
@@ -544,7 +638,7 @@ class BuildPipeline:
             EventService(s).emit(
                 run,
                 EventType.EXECUTION_SESSION_ENDED,
-                f"{result.name}: Claude Code session ended (exit code {outcome.exit_code})",
+                f"{result.name}: {tool} session ended (exit code {outcome.exit_code})",
                 source=EventSource.RUNNER,
                 agent_id=agent_id,
                 payload={
@@ -662,6 +756,9 @@ class BuildPipeline:
     def _summary(self, run: Run) -> str:
         """The final answer, written by Agent Fleet from the agents' reports (no model call)."""
         lines = ["The build is done. Here is what each agent reported.", ""]
+        refused = [f"{r.name} ({', '.join(r.refused)})" for r in self.results if r.refused]
+        if refused:
+            lines = [f"**Check this first:** some steps were refused and not done: {'; '.join(refused)}.", "", *lines]
         for result in self.results:
             text = result.report.strip()
             if len(text) > SUMMARY_REPORT_CHARS:
