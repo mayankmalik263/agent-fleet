@@ -70,9 +70,13 @@ def _blocked_reason(path: Path, settings: Settings) -> str | None:
             continue
         if path == folder or path.is_relative_to(folder):
             return "System folders cannot be used."
-    claude_home = home / ".claude"
-    if path == claude_home or path.is_relative_to(claude_home):
-        return "The Claude settings folder cannot be used."
+    # The sign-in folders of the AI tools, also those of extra accounts (~/.claude-work).
+    if path.is_relative_to(home):
+        first = path.relative_to(home).parts[0].lower()
+        if first == ".claude" or first.startswith(".claude-"):
+            return "The Claude settings folder cannot be used."
+        if first in (".codex", ".gemini", ".dsh", ".ssh") or first.startswith(".codex-"):
+            return "The folder of a sign-in cannot be used."
     data_dir = settings.data_dir.resolve()
     if (path == data_dir or path.is_relative_to(data_dir)) and not path.is_relative_to(data_dir / "workspaces"):
         return "The Agent Fleet data folder cannot be used."
