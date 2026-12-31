@@ -24,6 +24,7 @@ class Agent(Base):
     role: Mapped[str] = mapped_column(String(64), nullable=False)
     model_alias: Mapped[str] = mapped_column(String(64), nullable=False)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    account_label: Mapped[str | None] = mapped_column(String(80))  # the account that runs it (migration 0007)
     parent_agent_id: Mapped[str | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
     status: Mapped[AgentStatus] = mapped_column(enum_type(AgentStatus, "agent_status"), nullable=False)
     current_task_id: Mapped[str | None] = mapped_column(

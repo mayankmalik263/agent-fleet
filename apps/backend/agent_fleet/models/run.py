@@ -58,6 +58,10 @@ class Run(Base):
     # Time spent waiting for the user's command approvals. It does not count toward the run timeout.
     paused_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     waiting_since: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    # Accounts (migration 0007). account_id: the default account of the run (NULL: the usual Claude sign-in).
+    # routing_json: {agent name: {"account_id", "model"}} for planned coding runs.
+    account_id: Mapped[str | None] = mapped_column(String(36))
+    routing_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     session_id: Mapped[str | None] = mapped_column(String(64), index=True)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

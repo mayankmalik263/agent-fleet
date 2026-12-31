@@ -7,19 +7,25 @@ from .message import AgentMessage
 from .run import Run
 from .runtime import ProviderConnection, RunnerDevice
 from .task import Task
+from .workbench import Account, Chat, ChatTurn, Schedule, WorkspaceSetting
 
 __all__ = [
     "LOCAL_USER_ID",
     "LOCAL_WORKSPACE_ID",
+    "Account",
     "Agent",
     "AgentMessage",
     "ApprovalRequest",
+    "Chat",
+    "ChatTurn",
     "ProviderConnection",
     "Run",
     "RunAgentSpec",
     "RunEvent",
     "RunnerDevice",
+    "Schedule",
     "Task",
     "User",
     "Workspace",
+    "WorkspaceSetting",
 ]
