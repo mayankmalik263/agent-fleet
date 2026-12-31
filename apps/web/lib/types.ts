@@ -73,7 +73,9 @@ export interface RunCreate {
   execution_provider: ProviderName;
   workspace_path?: string | null;
   /** null: the API decides (the default model; Sonnet for a quick coding run). */
-  orchestrator_model: ModelAlias | null;
+  orchestrator_model: string | null;
+  /** The account of the planner, of a normal run, or of a quick run. Missing: the usual one. */
+  account_id?: string | null;
   permission_policy: PermissionPolicy;
   max_concurrent_agents: number;
   confirm_workspace_edit: boolean;
@@ -135,6 +137,7 @@ export interface RunRead {
   execution_mode: ExecutionMode;
   provider: ProviderName;
   root_agent_id: string | null;
+  account_id?: string | null;
   status: RunStatus;
   workspace_path: string | null;
   permission_policy: PermissionPolicy;
@@ -184,6 +187,8 @@ export interface AgentRead {
   role: string;
   model_alias: string;
   provider: string;
+  /** The account that this agent uses. */
+  account_label?: string | null;
   parent_agent_id: string | null;
   status: AgentStatus;
   current_task_id: string | null;
@@ -277,6 +282,13 @@ export interface AgentSpecRead {
   brief_markdown: string;
 }
 
+export interface AgentRoute {
+  account_id: string;
+  model: string;
+  label: string;
+  engine: string;
+}
+
 export interface PlanRead {
   run_id: string;
   phase: RunPhase | null;
@@ -300,6 +312,8 @@ export interface PlanRead {
   second_opinion_models?: string[];
   /** Why ChatGPT cannot review now, for example "Codex is not signed in". */
   second_opinion_problem?: string | null;
+  /** Account and model of each agent, also of "code-reviewer". */
+  routing?: Record<string, AgentRoute>;
   agents: AgentSpecRead[];
   git_branch: string | null;
 }
