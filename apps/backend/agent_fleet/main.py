@@ -41,7 +41,7 @@ def create_app(*, run_migrations: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="Agent Fleet",
-        version="1.1.0",
+        version="2.0.0",
         lifespan=lifespan,
         description="Multi-agent orchestration and observability control plane (local mode).",
     )
