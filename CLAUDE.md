@@ -27,7 +27,7 @@ When the user asks you to run or record an orchestration:
 - **What it is:** Agent Fleet, a local-first orchestration harness for AI agents. Public wording (user request
   2026-12-24): not only about Claude Code; it is about orchestrating for the best result. Since v2 four tools run
   agents: Claude Code, Codex (ChatGPT), Antigravity, DeepSeek Harness. Only Claude can plan a team run.
-- **Workspace (v2, branch `feat/factory-workspace`, committed, not pushed; plan with the user's decisions:
+- **Workspace (v2, merged into `master`; plan with the user's decisions:
   `docs/plans/2026-12-31-factory-workspace.md`):**
   - `engines/`: one adapter per tool (find, check, limits, models, one session) with common `SessionEvent`s;
     `engines/session.py` runs a session. An account = one sign-in folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
@@ -444,7 +444,7 @@ When the user asks you to run or record an orchestration:
 
 ## Open items
 
-- v2 is committed on `feat/factory-workspace`; it is not merged, tagged or pushed. The local database moves to 0007 at the next start (backup in
+- v2 (`feat/factory-workspace`) is merged into `master` and pushed. There is no tag `v2.0.0` yet. The local database moves to 0007 at the next start (backup in
   `D:\Orchestrator\af-recovery\before-0007`).
 - Not yet seen with real accounts: a second Claude sign-in (the user must sign in: Accounts > Add an account), a real limit
   in the middle of a run, a schedule that starts by itself.
