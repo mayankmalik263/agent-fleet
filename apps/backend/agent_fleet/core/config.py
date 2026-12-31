@@ -88,6 +88,12 @@ class Settings(BaseSettings):
     second_opinion_effort: str = "medium"
     second_opinion_timeout_seconds: int = Field(default=600, ge=30, le=3600)
 
+    # Other tools (see engines/). Empty: Agent Fleet looks in the usual places.
+    antigravity_path: str | None = None
+    deepseek_harness_dir: str | None = None
+    # How many chat answers may run at the same time.
+    max_concurrent_chats: int = Field(default=4, ge=1, le=16)
+
     # Commercial use of the local Claude Code connector stays off until provider terms are reviewed.
     commercial_mode: bool = False
 
