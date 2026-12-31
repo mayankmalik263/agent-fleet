@@ -6,6 +6,9 @@ import { Markdown } from "@/components/ui/Markdown";
 import { queryKeys, usePlan } from "@/hooks/queries";
 import { api, errorMessage } from "@/lib/api";
 import type { AgentSpecRead, PlanRead, RunRead } from "@/lib/types";
+import { AccountSelect } from "@/components/workbench/AccountPicker";
+import { useAccountList } from "@/hooks/workbench";
+import type { AccountChoice } from "@/lib/workbench";
 
 /** A step without the number that the orchestrator may have written in front of it (the list numbers it). */
 export function stepText(step: string): string {
@@ -27,15 +30,45 @@ export function phaseLabel(run: Pick<RunRead, "phase" | "status" | "quick_run">)
   }
 }
 
-function AgentCard({ runId, agent, canSave }: { runId: string; agent: AgentSpecRead; canSave: boolean }) {
+/** The account and model of each agent, as the user chose them. null: the plan is not open for changes. */
+export interface Routing {
+  value: (name: string) => AccountChoice | null;
+  change: ((name: string, choice: AccountChoice) => void) | null;
+}
+
+function RouteField({ name, routing, label, commands = false }: { name: string; routing: Routing; label?: string; commands?: boolean }) {
+  const accounts = useAccountList();
+  const choice = routing.value(name);
+  if (!accounts.length || !choice) return null;
+  if (!routing.change) {
+    const account = accounts.find((a) => a.id === choice.account_id);
+    return account ? <span className="text-fg-3">{account.label}{choice.model ? ` · ${choice.model}` : ""}</span> : null;
+  }
+  const picked = accounts.find((a) => a.id === choice.account_id);
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      {label ? <span className="text-fg-2">{label}</span> : null}
+      <AccountSelect name={name} noOpus accounts={accounts} value={choice} onChange={(c) => c && routing.change?.(name, c)} />
+      {commands && picked && !picked.runs_commands ? (
+        <span role="status" className="basis-full text-fg-2">
+          {picked.label} cannot run commands in a team run. It writes the files, but it does not run the tests.
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function AgentCard({ runId, agent, canSave, routing }: { runId: string; agent: AgentSpecRead; canSave: boolean; routing: Routing }) {
   const [open, setOpen] = useState(false);
   const save = useMutation({ mutationFn: () => api.saveAgent(runId, agent.name) });
+  const accounts = useAccountList();
+  const engine = accounts.find((a) => a.id === routing.value(agent.name)?.account_id)?.engine ?? "claude";
   return (
     <li className="rounded-md border border-line-soft bg-panel-2/50 px-3 py-2 text-[12px]" data-testid="plan-agent">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold text-fg">{agent.name}</span>
         <span className="af-chip">{agent.base_role === "custom" ? "custom agent" : agent.base_role}</span>
-        <span className="af-chip">{agent.model}</span>
+        {engine === "claude" ? <span className="af-chip">{agent.model}</span> : null}
         {agent.skills.map((s) => (
           <span key={s} className="af-chip text-primary" title="Skill">
             {s}
@@ -43,6 +76,9 @@ function AgentCard({ runId, agent, canSave }: { runId: string; agent: AgentSpecR
         ))}
       </div>
       <p className="mt-1 text-fg-2">{agent.description}</p>
+      <div className="mt-2">
+        <RouteField name={agent.name} routing={routing} commands={agent.base_role === "tester" || agent.base_role === "coder"} />
+      </div>
       {agent.owned_files.length ? (
         <p className="mt-1 text-fg-3">
           Owns: <span className="af-mono text-fg-2">{agent.owned_files.join(", ")}</span>
@@ -102,7 +138,7 @@ function BuildOrder({ stages, review, secondOpinion }: { stages: string[][]; rev
   );
 }
 
-function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
+function PlanDetails({ run, plan, routing }: { run: RunRead; plan: PlanRead; routing: Routing }) {
   const copy = useMutation({ mutationFn: () => api.copyBriefs(run.id) });
   return (
     <div className="flex flex-col gap-3">
@@ -142,8 +178,13 @@ function PlanDetails({ run, plan }: { run: RunRead; plan: PlanRead }) {
         <h4 className="af-label mb-1.5">Agents ({plan.agents.length})</h4>
         <ul className="flex flex-col gap-2">
           {plan.agents.map((agent) => (
-            <AgentCard key={agent.id} runId={run.id} agent={agent} canSave />
+            <AgentCard key={agent.id} runId={run.id} agent={agent} canSave routing={routing} />
           ))}
+          {plan.review !== false && routing.value("code-reviewer") ? (
+            <li className="rounded-md border border-line-soft bg-panel-2/50 px-3 py-2 text-[12px]">
+              <RouteField name="code-reviewer" routing={routing} label="The review at the end:" />
+            </li>
+          ) : null}
         </ul>
       </div>
       {plan.agents.length && run.workspace_path ? (
@@ -208,12 +249,18 @@ function PlanReviewSection({ run }: { run: RunRead }) {
   const [asking, setAsking] = useState(false);
   // null: the user did not touch the choice, so the suggested model is used.
   const [secondModel, setSecondModel] = useState<string | null>(null);
+  // Only what the user changed; the rest stays as the API suggested.
+  const [routes, setRoutes] = useState<Record<string, AccountChoice>>({});
+  const routing: Routing = {
+    value: (name) => routes[name] ?? plan.data?.routing?.[name] ?? null,
+    change: reviewing ? (name, choice) => setRoutes((r) => ({ ...r, [name]: choice })) : null,
+  };
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.snapshot(run.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.plan(run.id) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.runsAll });
   };
-  const approve = useMutation({ mutationFn: () => api.approvePlan(run.id, secondModel ?? plan.data?.second_opinion_model ?? ""), onSuccess: refresh });
+  const approve = useMutation({ mutationFn: () => api.approvePlan(run.id, secondModel ?? plan.data?.second_opinion_model ?? "", routes), onSuccess: refresh });
   const revise = useMutation({
     mutationFn: () => api.revisePlan(run.id, changes.trim()),
     onSuccess: () => {
@@ -250,14 +297,14 @@ function PlanReviewSection({ run }: { run: RunRead }) {
         </p>
       ) : plan.data ? (
         reviewing ? (
-          <PlanDetails run={run} plan={secondModel === "off" ? { ...plan.data, second_opinion: false } : plan.data} />
+          <PlanDetails run={run} plan={secondModel === "off" ? { ...plan.data, second_opinion: false } : plan.data} routing={routing} />
         ) : (
           <details>
             <summary className="cursor-pointer text-[12px] text-fg-2">
               Show the plan ({plan.data.agents.length} agents)
             </summary>
             <div className="mt-2">
-              <PlanDetails run={run} plan={plan.data} />
+              <PlanDetails run={run} plan={plan.data} routing={routing} />
             </div>
           </details>
         )

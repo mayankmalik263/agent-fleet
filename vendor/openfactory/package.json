@@ -1,0 +1,21 @@
+{
+  "name": "@agentlylabs/openfactory",
+  "version": "1.33.0",
+  "description": "The open standard for AI factories: roles, workflows, checks, limits, a standard and numbers. It starts with software: sets up your software factory, tests it and shows how it runs.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Agently (https://agently.dev)",
+  "homepage": "https://github.com/AgentlyLabs/openfactory",
+  "repository": { "type": "git", "url": "git+https://github.com/AgentlyLabs/OpenFactory.git" },
+  "publishConfig": { "access": "public" },
+  "bugs": "https://github.com/AgentlyLabs/openfactory/issues",
+  "keywords": ["coding-agents", "agents-md", "claude-code", "codex", "software-factory", "audit"],
+  "engines": { "node": ">=18" },
+  "bin": { "openfactory": "src/cli.mjs" },
+  "files": ["src", "agents", "steps", "factories", "docs/factory.md", "docs/goals.md", "templates", "skills", ".claude-plugin", "STANDARD.md", "CHANGELOG.md"],
+  "scripts": {
+    "test": "node --test",
+    "check": "node src/cli.mjs check",
+    "upkeep": "node scripts/upkeep.mjs"
+  }
+}

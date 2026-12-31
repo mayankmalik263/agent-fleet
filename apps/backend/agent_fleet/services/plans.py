@@ -26,6 +26,7 @@ from ..runner.agent_defs import AgentDefinition, load_definitions, saved_agents_
 from ..runner.coding_rules import CODING_RULES
 from . import skills as skill_service
 from .events import EventService
+from .routing import REVIEWER, plan_picks
 from .runs import SUBAGENT_MODELS
 
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,38}[a-z0-9]$")
@@ -359,6 +360,15 @@ class PlanService:
             return {"second_opinion_problem": str(exc)}
         return {"second_opinion": True, "second_opinion_model": model, "second_opinion_models": info.models or [model]}
 
+    def _routing(self, run: Run, plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Which account does which job: the accounts of the roles before approval, the user's choice after it."""
+        if run.phase != RunPhase.PLAN_REVIEW.value:
+            return dict(run.routing_json or {})
+        roles = {spec.name: spec.base_role for spec in self.specs(run.id)}
+        if plan.get("review", True):
+            roles[REVIEWER] = REVIEWER
+        return plan_picks(self.session, self.workspace_id, roles)
+
     def read(self, run_id: str) -> dict[str, Any]:
         run = scoped.get_run(self.session, self.workspace_id, run_id)
         plan = run.plan_json or {}
@@ -395,6 +405,7 @@ class PlanService:
             "stages": plan_stages(run, self.specs(run.id)),
             "review": bool(plan.get("review", True)),
             **self._second_opinion(run, plan),
+            "routing": self._routing(run, plan),
             "agents": agents,
             "git_branch": run.git_branch,
         }

@@ -9,6 +9,7 @@ from ..core.config import get_settings
 from ..core.enums import ApprovalStatus, EventSource
 from ..models import ApprovalRequest, Run
 from ..schemas import (
+    AccountSwitch,
     AppConfigRead,
     ApprovalDecision,
     ApprovalRead,
@@ -20,7 +21,7 @@ from ..schemas import (
     RunRead,
 )
 from ..services import skills as skill_service
-from ..services.approvals import TOOL_USE, ApprovalService
+from ..services.approvals import ANSWERABLE, ApprovalService
 from ..services.plans import PlanService
 from ..services.runs import RunService
 from ..services.workspace_paths import check_folder, git_init
@@ -83,8 +84,9 @@ def get_plan(run_id: str, db: DB, workspace_id: WorkspaceId) -> dict[str, Any]:
 
 @router.post("/runs/{run_id}/plan/approve", response_model=RunRead)
 def approve_plan(run_id: str, db: WriteDB, workspace_id: WorkspaceId, body: PlanApprove | None = None) -> Run:
-    model = body.second_opinion_model if body else ""
-    run = RunService(db, workspace_id, EventSource.API).approve_plan(run_id, model)
+    body = body or PlanApprove()
+    routing = {name: route.model_dump() for name, route in body.routing.items()}
+    run = RunService(db, workspace_id, EventSource.API).approve_plan(run_id, body.second_opinion_model, routing)
     db.commit()
     return run
 
@@ -117,7 +119,7 @@ def pending_approvals(db: DB, workspace_id: WorkspaceId) -> list[ApprovalRequest
             .where(
                 ApprovalRequest.workspace_id == workspace_id,
                 ApprovalRequest.status == ApprovalStatus.PENDING,
-                ApprovalRequest.action_type == TOOL_USE,
+                ApprovalRequest.action_type.in_(ANSWERABLE),
             )
             .order_by(ApprovalRequest.created_at)
         )
@@ -127,6 +129,14 @@ def pending_approvals(db: DB, workspace_id: WorkspaceId) -> list[ApprovalRequest
 @router.post("/approvals/{approval_id}/approve", response_model=ApprovalRead)
 def approve(approval_id: str, body: ApprovalDecision, db: WriteDB, workspace_id: WorkspaceId) -> ApprovalRequest:
     approval = ApprovalService(db, workspace_id, EventSource.API).decide(approval_id, True, body.note)
+    db.commit()
+    return approval
+
+
+@router.post("/approvals/{approval_id}/switch", response_model=ApprovalRead)
+def switch_account(approval_id: str, body: AccountSwitch, db: WriteDB, workspace_id: WorkspaceId) -> ApprovalRequest:
+    """An account has no room left: the run goes on with this account."""
+    approval = ApprovalService(db, workspace_id, EventSource.API).switch(approval_id, body.account_id, body.model)
     db.commit()
     return approval
 

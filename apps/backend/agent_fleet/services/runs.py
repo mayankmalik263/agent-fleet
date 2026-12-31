@@ -25,10 +25,13 @@ from ..core.errors import RuntimeUnavailableError, ValidationFailedError
 from ..core.redaction import redact_text
 from ..core.state_machine import AGENT_TERMINAL, RUN_TERMINAL, TASK_TERMINAL, check_run_transition
 from ..core.time import utcnow
-from ..models import Agent, AgentMessage, ApprovalRequest, Run, RunEvent, Task
+from ..engines import get_engine
+from ..models import Account, Agent, AgentMessage, ApprovalRequest, Run, RunAgentSpec, RunEvent, Task
 from ..providers.codex_cli import NO_SECOND_OPINION, cached_codex, choose_model
 from ..repositories import scoped
+from .accounts import AccountService
 from .events import EventService
+from .routing import REVIEWER, plan_picks
 from .workspace_paths import resolve_workspace_path, run_folder
 
 MODEL_ALIASES = ("opus", "sonnet", "haiku")
@@ -94,6 +97,8 @@ class NewRun:
     continued_from_run_id: str | None = None
     usage_limit_pct: int | None = None
     token_budget: int | None = None
+    # The account of the planner, or of the one agent of a quick run. None: the account of that role.
+    account_id: str | None = None
 
 
 class RunService:
@@ -115,9 +120,18 @@ class RunService:
         size = None
         if data.coding_mode:
             size = choose_coding_size(description) if data.coding_size == "auto" else data.coding_size
-        # A quick run needs no planner: Sonnet does the work (unless the user picked a model).
-        model = data.orchestrator_model or ("sonnet" if size == "quick" else settings.default_orchestrator_model)
-        if model not in MODEL_ALIASES:
+        account: Account | None = None
+        account_model = ""
+        if data.source != RunSource.CLAUDE_CODE:  # a session of the user already has its own account
+            account, account_model = self._account(data.account_id, "builder" if size == "quick" else "planner")
+        model = data.orchestrator_model or account_model
+        if account is not None and account.engine != "claude":
+            # Another tool names its own models. "default": the tool chooses.
+            model = " ".join(model.split())[:64] or "default"
+        elif not model:
+            # A quick run needs no planner: Sonnet does the work (unless the user picked a model).
+            model = "sonnet" if size == "quick" else settings.default_orchestrator_model
+        if (account is None or account.engine == "claude") and model not in MODEL_ALIASES:
             raise ValidationFailedError(f"orchestrator_model must be one of: {', '.join(MODEL_ALIASES)}")
         if data.coding_mode and not settings.local_coding:
             raise ValidationFailedError(
@@ -168,6 +182,7 @@ class RunService:
             workspace_path=workspace_path,
             permission_policy=policy,
             orchestrator_model=model,
+            account_id=account.id if account else None,
             max_concurrent_agents=max_agents,
             coding_mode=data.coding_mode,
             phase=(RunPhase.BUILD.value if size == "quick" else RunPhase.PLANNING.value) if data.coding_mode else None,
@@ -235,6 +250,23 @@ class RunService:
             self.events.emit(run, EventType.RUN_STARTED, "Run started from Claude Code", source=self.source)
         return run
 
+    def _account(self, account_id: str | None, role: str) -> tuple[Account | None, str]:
+        """The account of the run's own session, and the model that the user set for this role."""
+        accounts = AccountService(self.session, self.workspace_id)
+        if account_id:
+            account, model = accounts.usable(account_id), ""
+        else:
+            pick = accounts.roles()[role]
+            if not pick["account_id"]:
+                return None, ""
+            account, model = accounts.get(pick["account_id"]), pick["model"]
+        if role == "planner" and not get_engine(account.engine).can_plan:
+            raise ValidationFailedError(
+                "Only a Claude account can plan a team run. Choose a quick run for the other accounts.",
+                details={"field": "account_id"},
+            )
+        return account, model
+
     # ---------- transitions ----------
     def transition(
         self,
@@ -287,14 +319,24 @@ class RunService:
         run.waiting_since = None
 
     # ---------- coding runs: plan review ----------
-    def approve_plan(self, run_id: str, second_opinion_model: str = "") -> Run:
+    def approve_plan(
+        self, run_id: str, second_opinion_model: str = "", routing: dict[str, dict[str, Any]] | None = None
+    ) -> Run:
         """The user approved the plan: queue the build phase. second_opinion_model: the ChatGPT model
-        for the blind review, "off" to skip it, or empty for the default."""
+        for the blind review, "off" to skip it, or empty for the default. routing: the account and model of
+        each agent that the user changed; the others use the account of their role."""
         run = self._plan_review_run(run_id)
         choice = second_opinion_model.strip().lower()
         plan = dict(run.plan_json or {})
         plan.pop("second_opinion_model", None)
         settings = get_settings()
+        specs = self.session.scalars(select(RunAgentSpec).where(RunAgentSpec.run_id == run.id)).all()
+        roles = {spec.name: spec.base_role for spec in specs}
+        if plan.get("review", True):
+            roles[REVIEWER] = REVIEWER
+        run.routing_json = plan_picks(self.session, self.workspace_id, roles, routing)
+        if not choice and run.routing_json.get(REVIEWER, {}).get("engine") == "codex":
+            choice = NO_SECOND_OPINION  # ChatGPT reviews already; a second ChatGPT review adds little
         if choice == NO_SECOND_OPINION:
             plan["second_opinion_model"] = choice
         elif settings.second_opinion and plan.get("review", True):
@@ -415,6 +457,7 @@ class RunService:
                 provider=old.provider,
                 workspace_path=old.workspace_path,
                 orchestrator_model=old.orchestrator_model,
+                account_id=self._still_there(old.account_id),
                 permission_policy=old.permission_policy,
                 max_concurrent_agents=old.max_concurrent_agents,
                 coding_mode=old.coding_mode,
@@ -427,6 +470,10 @@ class RunService:
                 retry_of_run_id=old.id,
             )
         )
+
+    def _still_there(self, account_id: str | None) -> str | None:
+        account = self.session.get(Account, account_id) if account_id else None
+        return account.id if account and account.enabled and account.removed_at is None else None
 
     def continue_run(self, run_id: str, message: str, web_access: bool | None = None) -> Run:
         """Queue a new run that answers a follow-up message to a finished run.
@@ -454,6 +501,7 @@ class RunService:
                 provider=old.provider,
                 workspace_path=str(folder),
                 orchestrator_model=old.orchestrator_model,
+                account_id=self._still_there(old.account_id),
                 permission_policy=old.permission_policy,
                 max_concurrent_agents=old.max_concurrent_agents,
                 coding_mode=old.coding_mode,

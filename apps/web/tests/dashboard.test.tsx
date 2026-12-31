@@ -42,7 +42,7 @@ describe("Fleet dashboard", () => {
   it("loads the latest run and shows real counters, graph and timeline", async () => {
     mockFetch(routes());
     renderWithClient(<FleetDashboard />);
-    expect(screen.getByRole("heading", { name: "Multi-Agent Fleet" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Team run" })).toBeInTheDocument();
     expect(screen.getByText("Loading runs…")).toBeInTheDocument();
 
     await waitFor(() => expect(stat("Total agents", 3)).toBeInTheDocument());

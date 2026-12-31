@@ -3,6 +3,7 @@ import { BaseEdge, getBezierPath, Handle, Position, type EdgeProps, type NodePro
 import { Check, Clock, Loader, Pause, ShieldAlert, X } from "lucide-react";
 import { memo, type CSSProperties } from "react";
 import { Chevron, FormationMark } from "@/components/brand/FormationMark";
+import { BrandMark } from "@/components/workbench/BrandMark";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import type { NodeState } from "@/lib/formation";
 import type { AgentFlowNode, FinalFlowNode, FormationEdge, PlannedFlowNode } from "@/lib/graph";
@@ -30,12 +31,20 @@ function StateIcon({ state }: { state: NodeState }) {
   }
 }
 
+/** The tool that an agent runs on, when the run used an account. */
+function engineOf(provider: string, account: string | null | undefined): string | null {
+  if (provider === "chatgpt_codex") return "codex";
+  if (provider.startsWith("engine_")) return provider.slice(7);
+  return account ? "claude" : null;
+}
+
 const tintStyle = (tint: number): CSSProperties => ({ color: `var(--af-tint-${tint})`, background: `var(--af-tint-${tint}-bg)` });
 
 /** One agent of the formation. A light runs round it while it works. */
 function AgentNodeView({ data }: NodeProps<AgentFlowNode>) {
   const { agent, state, stateText, tint, tokens, stats, selected, dimmed, matched, simple, spawnFrom } = data;
   const isRoot = !agent.parent_agent_id;
+  const engine = engineOf(agent.provider, agent.account_label);
   const name = simple && isRoot ? "Planner" : agent.name;
   const style = spawnFrom ? ({ "--af-from-x": `${spawnFrom.x}px`, "--af-from-y": `${spawnFrom.y}px` } as CSSProperties) : undefined;
 
@@ -53,13 +62,13 @@ function AgentNodeView({ data }: NodeProps<AgentFlowNode>) {
       <Handle type="target" position={Position.Top} isConnectable={false} />
       <div className="grid grid-cols-[28px_minmax(0,1fr)_auto] items-center gap-3">
         <span className="af-node-tile" style={tintStyle(tint)}>
-          {isRoot ? <FormationMark size={18} /> : <Chevron size={16} />}
+          {engine ? <BrandMark engine={engine} size={16} /> : isRoot ? <FormationMark size={18} /> : <Chevron size={16} />}
         </span>
         <div className="min-w-0">
           <div className="truncate text-[14px] leading-tight font-semibold text-fg" title={agent.name}>
             {name}
           </div>
-          {simple ? null : <div className="truncate font-mono text-[12px] text-fg-3">{agent.model_alias}</div>}
+          {simple ? null : <div className="truncate text-[12px] text-fg-3">{[agent.account_label, agent.model_alias].filter(Boolean).join(" · ")}</div>}
         </div>
         {!simple && tokens ? (
           <span className="text-[12px] text-fg-2 tabular-nums" aria-label={`${tokens.long} tokens`} title={`${tokens.long} tokens`}>

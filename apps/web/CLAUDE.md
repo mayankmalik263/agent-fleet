@@ -4,12 +4,17 @@
 
 - **What it is:** the monitoring console for Agent Fleet (package `@agent-fleet/web`), dark by default with a
   light theme (sidebar switch, `hooks/useTheme.ts`, localStorage `agent-fleet.theme`, set before paint by
-  `THEME_SCRIPT` in `app/layout.tsx`). Brand: logo B Formation (`components/brand/FormationMark.tsx`), IBM Plex
-  Sans + JetBrains Mono (`next/font`), lime accent; tokens in `styles/globals.css` (`:root` dark,
+  `THEME_SCRIPT` in `app/layout.tsx`). Brand: logo B Formation (`components/brand/FormationMark.tsx`). Style since v2:
+  OpenFactory's layout in the look of the Agently website: Inter + Geist Mono, grey cards, round buttons, pink accent; tokens in `styles/globals.css` (`:root` dark,
   `[data-theme="light"]`). The centre of the dashboard is the live formation graph: the orchestrator at the top,
   agents fly out of it when they start, lines draw, pulses run while agents work (`lib/formation.ts`,
   `lib/graph.ts`, `features/network/`, `features/formation/`).
-  Home page `/` is the "Multi-Agent Fleet" dashboard with a Simple / Detailed switch (`hooks/useViewMode.ts`,
+  Home page `/` is the prompt (`features/home/HomeView.tsx`); `/?run=<id>` is one team run (`FleetDashboard`).
+  Workspace pages: `/chats`, `/accounts`, `/usage`, `/now`, `/projects`, `/schedules` (views in `features/`, shared parts
+  in `components/workbench/`, API and types in `lib/workbench.ts`, queries in `hooks/workbench.ts`). `features/shell/TopBar.tsx`
+  has "at work", "for you", the finder (Ctrl+K) and the shortcuts. Each tool has its own colour, mark and name.
+  A plan that waits stands above the graph; `PlanReview` picks the account and model per agent; `AccountQuestion` asks at a limit.
+  A team run has a Simple / Detailed switch (`hooks/useViewMode.ts`,
   Simple is the default: run steps, "Agents at work" graph, "What is happening" story, answer). Detailed: run
   steps, Agent Network (formation) + agent side panel (Activity / Files), tokens strip, Cross-Agent
   Collaboration (Story / Lanes), Teamwork Tasks (Retry task). Final Answer (Panel D, `features/report/`):
@@ -49,6 +54,10 @@
   - Our CSS loads before React Flow CSS so the `@layer` order puts `xyflow` above Tailwind base.
 
 ## Change log
+
+- 2027-01-01 — Version 2.0.0: the workspace dashboard (see "Current state"). Tests: `tests/workbench.test.tsx` with
+  `tests/workbench.fixtures.ts`, 2 new browser tests (home, finder + all pages at 1440 and 375 px). The graph uses `FIT_SPACE`
+  (px) because a plain number left no space at the sides. Checks: lint, types, 113 tests, build, 6 browser tests.
 
 - 2026-12-24 — `PlanReview.tsx` `SecondOpinionField`: a select for the ChatGPT model (suggested one preselected, or
   "No second opinion in this run") above "Approve and start building"; `api.approvePlan(id, model)` sends it.

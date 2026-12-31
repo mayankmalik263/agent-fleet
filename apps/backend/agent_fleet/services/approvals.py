@@ -18,12 +18,17 @@ from ..core.errors import NotFoundError, ValidationFailedError
 from ..core.redaction import redact_text
 from ..core.state_machine import RUN_TERMINAL
 from ..core.time import utcnow
+from ..engines import get_engine
 from ..models import Agent, ApprovalRequest, Run, RunEvent
 from ..repositories import scoped
+from .accounts import AccountService
 from .events import EventService
 from .runs import RunService
 
 TOOL_USE = "tool_use"
+SWITCH_ACCOUNT = "switch_account"
+ANSWERABLE = (TOOL_USE, SWITCH_ACCOUNT)
+SWITCH_SECONDS = 12 * 3600  # a full account can need hours, so this question waits longer than a command
 
 
 class ApprovalService:
@@ -95,6 +100,61 @@ class ApprovalService:
         )
         return approval
 
+    def request_switch(
+        self, run_id: str, account_id: str, label: str, agent_name: str, *, must_plan: bool = False
+    ) -> ApprovalRequest:
+        """An account has no room left: ask the user which account goes on with the run."""
+        run = scoped.get_run(self.session, self.workspace_id, run_id)
+        if run.status in RUN_TERMINAL:
+            raise ValidationFailedError("The run has ended")
+        now = utcnow()
+        others = [
+            {"id": a.id, "label": a.label, "engine": a.engine}
+            for a in AccountService(self.session, self.workspace_id).with_room(besides=account_id)
+            if not must_plan or get_engine(a.engine).can_plan
+        ]
+        approval = ApprovalRequest(
+            workspace_id=self.workspace_id,
+            run_id=run.id,
+            action_type=SWITCH_ACCOUNT,
+            description=f"{label} has no room left. Which account goes on?",
+            status=ApprovalStatus.PENDING,
+            tool_name=SWITCH_ACCOUNT,
+            tool_input_json={"account_id": account_id, "label": label, "others": others, "must_plan": must_plan},
+            agent_name=agent_name[:120],
+            reason="Your work moves to another account only when you say so.",
+            expires_at=now + timedelta(seconds=SWITCH_SECONDS),
+        )
+        self.session.add(approval)
+        self.session.flush()
+        if run.waiting_since is None:
+            run.waiting_since = now
+        runs = RunService(self.session, self.workspace_id, self.source)
+        if run.status == RunStatus.PLANNING:
+            runs.transition(run, RunStatus.RUNNING, "The session started")
+        if run.status == RunStatus.RUNNING:
+            runs.transition(run, RunStatus.AWAITING_APPROVAL, "Waiting for your choice of account")
+        self.events.emit(
+            run,
+            EventType.APPROVAL_REQUESTED,
+            approval.description,
+            source=self.source,
+            payload={"approval_id": approval.id, "kind": SWITCH_ACCOUNT, "agent_name": approval.agent_name},
+        )
+        return approval
+
+    def switch(self, approval_id: str, account_id: str, model: str = "") -> ApprovalRequest:
+        """The user chose the account that goes on (it can be the same account again)."""
+        approval = self.get(approval_id)
+        if approval.action_type != SWITCH_ACCOUNT:
+            raise ValidationFailedError("This request does not ask for an account")
+        account = AccountService(self.session, self.workspace_id).usable(account_id)
+        asked = approval.tool_input_json or {}
+        if asked.get("must_plan") and not get_engine(account.engine).can_plan:
+            raise ValidationFailedError("Only a Claude account can plan a team run.")
+        approval.tool_input_json = {**asked, "chosen": {"account_id": account.id, "model": model.strip()[:120]}}
+        return self.decide(approval_id, True, f"Goes on with {account.label}")
+
     def get(self, approval_id: str) -> ApprovalRequest:
         approval = self.session.get(ApprovalRequest, scoped.parse_id(approval_id, "approval_id"))
         if approval is None or approval.workspace_id != self.workspace_id:
@@ -107,7 +167,7 @@ class ApprovalService:
         approval = self.get(approval_id)
         if approval.status != ApprovalStatus.PENDING:
             raise ValidationFailedError("This request was already answered")
-        if approval.action_type != TOOL_USE:
+        if approval.action_type not in ANSWERABLE:
             raise ValidationFailedError("This request cannot be answered here")
         run = scoped.get_run(self.session, self.workspace_id, approval.run_id)
         now = utcnow()
@@ -134,7 +194,7 @@ class ApprovalService:
             select(ApprovalRequest.id).where(
                 ApprovalRequest.run_id == run.id,
                 ApprovalRequest.status == ApprovalStatus.PENDING,
-                ApprovalRequest.action_type == TOOL_USE,
+                ApprovalRequest.action_type.in_(ANSWERABLE),
             )
         )
         if still_waiting:

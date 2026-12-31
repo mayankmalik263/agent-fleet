@@ -2,43 +2,45 @@
 import "@/styles/globals.css";
 import "@xyflow/react/dist/style.css";
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans, JetBrains_Mono } from "next/font/google";
+import { Geist_Mono, Inter } from "next/font/google";
 import { Suspense, type ReactNode } from "react";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { ApprovalsBanner } from "@/features/approvals/ApprovalsBanner";
+import { TopBar } from "@/features/shell/TopBar";
 import { ActiveRunBar } from "@/features/runs/ActiveRunBar";
 import { THEME_SCRIPT } from "@/hooks/useTheme";
 import { Providers } from "./providers";
 
-const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-plex", display: "swap" });
-const jetbrains = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-jetbrains", display: "swap" });
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Agent Fleet",
-  description: "Local-first multi-agent orchestration and observability console.",
+  description: "All your AI accounts in one local workspace: chats, team runs, usage.",
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#0b0c0f" },
-    { media: "(prefers-color-scheme: light)", color: "#f4f3ef" },
+    { media: "(prefers-color-scheme: dark)", color: "#1a1a1a" },
+    { media: "(prefers-color-scheme: light)", color: "#f6f5f3" },
   ],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     // The theme script sets data-theme before the first paint, so React sees a different attribute.
-    <html lang="en" className={`${plex.variable} ${jetbrains.variable}`} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${mono.variable}`} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-bg text-fg">
         <Providers>
-          <div className="flex min-h-screen flex-col md:h-screen md:flex-row md:overflow-hidden">
-            <Suspense fallback={<div className="shrink-0 md:w-14 xl:w-48" />}>
+          <div className="flex min-h-screen flex-col lg:h-screen lg:flex-row lg:overflow-hidden">
+            <Suspense fallback={<div className="shrink-0 lg:w-[272px]" />}>
               <Sidebar />
             </Suspense>
-            <main id="main" className="flex min-w-0 flex-1 flex-col md:overflow-y-auto">
+            <main id="main" className="flex min-w-0 flex-1 flex-col lg:overflow-y-auto">
+              <TopBar />
               <ActiveRunBar />
               <ApprovalsBanner />
               {children}

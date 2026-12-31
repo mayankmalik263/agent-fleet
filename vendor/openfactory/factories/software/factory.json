@@ -1,0 +1,52 @@
+{
+  "openfactory": 1,
+  "name": "software",
+  "title": "Software engineering",
+  "standard": [
+    {
+      "station": "find",
+      "id": "upkeep",
+      "title": "Upkeep runs on a schedule and finds its own work"
+    },
+    {
+      "station": "find",
+      "id": "tools",
+      "title": "The agent sees what the team sees"
+    },
+    {
+      "station": "build",
+      "id": "principles",
+      "title": "Product, design and security principles are in the repo"
+    },
+    {
+      "station": "build",
+      "id": "instructions",
+      "title": "The instructions are true, and give goals"
+    },
+    {
+      "station": "build",
+      "id": "safety",
+      "title": "Safe actions run without a click, risky ones stop"
+    },
+    {
+      "station": "build",
+      "id": "fresh-copy",
+      "title": "A fresh copy installs and passes"
+    },
+    {
+      "station": "check",
+      "id": "self-check",
+      "title": "The agent can test its own work from end to end"
+    },
+    {
+      "station": "check",
+      "id": "second-review",
+      "title": "A second agent reviews every change"
+    },
+    {
+      "station": "ship",
+      "id": "merge",
+      "title": "An agent follows a change to the end, and people's rules decide the merge"
+    }
+  ]
+}

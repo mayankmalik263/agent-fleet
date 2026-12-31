@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PageFallback } from "@/components/shell/PageFallback";
-import { FleetDashboard } from "@/features/dashboard/FleetDashboard";
+import { Home } from "@/features/home/HomeView";
 
 export const metadata: Metadata = { title: "Agent Fleet" };
 
@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Agent Fleet" };
 export default function Page() {
   return (
     <Suspense fallback={<PageFallback />}>
-      <FleetDashboard />
+      <Home />
     </Suspense>
   );
 }

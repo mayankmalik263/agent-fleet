@@ -9,15 +9,15 @@
 
 ### An orchestration harness for AI agents
 
-**Opus plans the work. Sonnet and Haiku agents build it. A ChatGPT model that never saw their reports checks the diff.<br/>
-You approve the plan and the risky commands, and you can watch every agent while it works.**
+**Claude, ChatGPT, Antigravity and free DeepSeek models in one workspace, with the plans you already have.<br/>
+One agent plans, a team builds, another model reviews. You approve the plan and the risky commands, and you can watch every agent while it works.**
 
-[![Version](https://img.shields.io/badge/version-1.1.0-C6F432?labelColor=0b0c0f)](#-versions)
+[![Version](https://img.shields.io/badge/version-2.0.0-C6F432?labelColor=0b0c0f)](#-versions)
 [![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white&labelColor=0b0c0f)](apps/backend/pyproject.toml)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.165-009688?logo=fastapi&logoColor=white&labelColor=0b0c0f)](apps/backend/agent_fleet/main.py)
 [![Next.js](https://img.shields.io/badge/Next.js-16-white?logo=nextdotjs&logoColor=white&labelColor=0b0c0f)](apps/web)
 [![MCP](https://img.shields.io/badge/MCP-17_tools-A855F7?labelColor=0b0c0f)](docs/MCP_INTEGRATION.md)
-[![Tests](https://img.shields.io/badge/tests-350_passing-22C55E?labelColor=0b0c0f)](#-quality-and-testing)
+[![Tests](https://img.shields.io/badge/tests-397_passing-22C55E?labelColor=0b0c0f)](#-quality-and-testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-EAB308?labelColor=0b0c0f)](LICENSE)
 
 <br/>
@@ -34,7 +34,36 @@ You approve the plan and the risky commands, and you can watch every agent while
 
 ---
 
-## 🆕 What is new in v1.1
+## 🆕 What is new in v2
+
+**All your AI plans in one workspace.** Agent Fleet now works with four tools, and each one uses the plan that you
+already have. No API key is needed.
+
+| Account | Through | More than one account |
+|---|---|---|
+| Claude | Claude Code | Yes: for example work and personal, each with its own sign-in |
+| ChatGPT | Codex | Yes |
+| Antigravity | Antigravity CLI | No, the tool keeps one sign-in |
+| DeepSeek and other free models | DeepSeek Harness | One for each free provider |
+
+- **Accounts:** how much of each limit is used, when it resets, and when it runs out at the present speed.
+- **Chats:** talk to any account in any folder. Give the chat to another account in the middle; it gets the history.
+- **Team runs with mixed accounts:** you choose the account and the model for each agent on the plan screen.
+- **You decide at a limit:** the run waits and shows which accounts have room. Work never moves by itself.
+- **Projects:** a check of how ready a folder is for agents, workflows to start with one click, and schedules.
+- **Usage and Now:** tokens by day, account, model and project, and who works on what at this moment.
+- **New dashboard:** home prompt, dark and light, `Ctrl K` finder, and one-letter shortcuts (`?` lists them).
+
+The workspace follows [OpenFactory](https://github.com/AgentlyLabs/OpenFactory) (MIT). The project check uses its code
+from `vendor/openfactory/`; see [THIRD_PARTY](docs/THIRD_PARTY.md).
+
+**Good to know:** Antigravity cannot run commands in a team run, so it is not a good tester. DeepSeek Harness does not
+report limits, and its OpenRouter preset can answer with a free model that is not DeepSeek. Text and code that you give
+to an account go to the company behind it.
+
+---
+
+## What came with v1.1
 
 **A second opinion from another company's model.** In v1.0, Claude planned the code, wrote it and reviewed it. In
 v1.1 a ChatGPT model reviews it too, through your own Codex login and without an API key.
@@ -654,9 +683,25 @@ timeline
     section v1 · the team writes code
         v1.0.0 : Coding agents : plan review, approvals, pipeline, token budget, Stop, formation UI, website pack
         v1.1.0 : Second opinion : blind ChatGPT review through Codex, model choice in the plan, MCP server
+    section v2 · all your AI plans
+        v2.0.0 : Workspace : Claude, ChatGPT, Antigravity, DeepSeek, chats, projects, usage, new dashboard
 ```
 
 <details open>
+<summary><b>v2.0.0: all your AI plans in one workspace</b></summary>
+
+- **Accounts**: Claude (more than one), ChatGPT, Antigravity and DeepSeek Harness, each with its own sign-in and limits.
+- **Chats, projects, workflows, schedules, usage, Now**: the features of OpenFactory in the browser.
+- **Team runs with mixed accounts**, and a question to you when an account has no room left.
+- **New dashboard** with a finder and keyboard shortcuts.
+
+Tried with real accounts: one task on all four tools, a chat that moved from Claude to ChatGPT, a workflow, and a team run
+in which four companies' models worked together. Not yet tried with a real account: two Claude sign-ins at the same time,
+and a real limit in the middle of a run (both are covered by tests with stand-in tools).
+
+</details>
+
+<details>
 <summary><b>v1.1.0: a second opinion from ChatGPT</b></summary>
 
 - **Blind review in planned runs**: a ChatGPT model reads the task and the diff beside the Claude code-reviewer. On by

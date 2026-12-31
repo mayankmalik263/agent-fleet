@@ -3,45 +3,45 @@
 @import "tailwindcss";
 
 /*
-  Palette: brand B Formation. Ink and lime; other colours only show state.
+  Palette: dark grey, white ink and one pink accent. Other colours show an account or a state.
   Dark is the default. [data-theme="light"] on <html> switches to the light set.
   Components use only these tokens (through the Tailwind theme below or var()).
 */
 :root {
-  --af-bg: #0b0c0f;
-  --af-panel: #121419;
-  --af-panel-2: #191c22;
-  --af-panel-3: #20242c;
-  --af-border: #353b46;
-  --af-border-soft: #262a33;
-  /* Lime as text and lines. --af-accent is the fill of the main button. */
-  --af-primary: #d4f25a;
-  --af-accent: #d4f25a;
-  --af-accent-hover: #e2f87f;
-  --af-on-accent: #0e0f12;
+  --af-bg: #1a1a1a;
+  --af-panel: #212121;
+  --af-panel-2: #292929;
+  --af-panel-3: #333333;
+  --af-border: #454543;
+  --af-border-soft: rgb(255 255 255 / 0.09);
+  /* Pink as text and lines. --af-accent is the fill of the main button. */
+  --af-primary: #f078be;
+  --af-accent: #f078be;
+  --af-accent-hover: #f594cc;
+  --af-on-accent: #24101c;
   --af-blue: #8ab4ff;
-  --af-green: #5ee2c4;
-  --af-orange: #ffb067;
-  --af-yellow: #e8c468;
-  --af-red: #ff8a8a;
-  --af-text: #edeef2;
-  --af-text-2: #a7acb8;
-  --af-text-3: #878d9a;
-  --af-focus: #d4f25a;
+  --af-green: #8fcfa8;
+  --af-orange: #f0a36b;
+  --af-yellow: #f0c05a;
+  --af-red: #f58f82;
+  --af-text: #f5f5f4;
+  --af-text-2: #c9c9c6;
+  --af-text-3: #9f9f9c;
+  --af-focus: #f078be;
   /* State colours of the formation graph. */
-  --af-live: #d4f25a;
-  --af-live-soft: rgb(212 242 90 / 0.14);
-  --af-needs-bg: #24180c;
-  --af-needs-line: #6b3a12;
-  --af-done-soft: rgb(94 226 196 / 0.12);
-  --af-fail-bg: #2a1416;
-  --af-fail-line: #5a2326;
-  --af-edge: #3a404c;
-  --af-dot: #1d2129;
-  --af-skel: #1e2129;
-  --af-add-bg: #0f2a25;
-  --af-del-bg: #2e1517;
-  --af-shadow: 0 8px 24px rgb(0 0 0 / 0.36);
+  --af-live: #f078be;
+  --af-live-soft: rgb(240 120 190 / 0.13);
+  --af-needs-bg: #2b2418;
+  --af-needs-line: #6b5426;
+  --af-done-soft: rgb(143 207 168 / 0.12);
+  --af-fail-bg: #2e1d1b;
+  --af-fail-line: #6a3a34;
+  --af-edge: #4a4a48;
+  --af-dot: #2c2c2b;
+  --af-skel: #292929;
+  --af-add-bg: #1b2c22;
+  --af-del-bg: #321f1d;
+  --af-shadow: 0 12px 32px rgb(0 0 0 / 0.24);
   /* Agent identity tints (always shown with the agent's name). */
   --af-tint-0: #c9cdd6;
   --af-tint-0-bg: #262a33;
@@ -54,19 +54,24 @@
   --af-tint-4: #8fe3b0;
   --af-tint-4-bg: #13291d;
   color-scheme: dark;
+  --af-in: #171717;
+  --af-claude: #d9764a;
+  --af-codex: #2fa47c;
+  --af-antigravity: #4f8ce6;
+  --af-deepseek: #c05fc8;
 }
 
 [data-theme="light"] {
-  --af-bg: #f4f3ef;
+  --af-bg: #f6f5f3;
   --af-panel: #ffffff;
-  --af-panel-2: #f0eee9;
-  --af-panel-3: #e7e4dd;
-  --af-border: #cbc6bc;
-  --af-border-soft: #e2dfd8;
-  --af-primary: #4d6600;
-  --af-accent: #d4f25a;
-  --af-accent-hover: #c6e648;
-  --af-on-accent: #15161a;
+  --af-panel-2: #f1efec;
+  --af-panel-3: #e6e3df;
+  --af-border: #c9c5bf;
+  --af-border-soft: #e4e1dc;
+  --af-primary: #ad2a72;
+  --af-accent: #b92f7b;
+  --af-accent-hover: #a02468;
+  --af-on-accent: #ffffff;
   --af-blue: #1d4ed8;
   --af-green: #0f766e;
   --af-orange: #9a4a0a;
@@ -75,9 +80,9 @@
   --af-text: #15161a;
   --af-text-2: #4e535e;
   --af-text-3: #5f6470;
-  --af-focus: #15161a;
-  --af-live: #5e7d00;
-  --af-live-soft: rgb(110 150 0 / 0.12);
+  --af-focus: #ad2a72;
+  --af-live: #b92f7b;
+  --af-live-soft: rgb(185 47 123 / 0.09);
   --af-needs-bg: #fff4ea;
   --af-needs-line: #f0c394;
   --af-done-soft: rgb(15 118 110 / 0.09);
@@ -88,7 +93,7 @@
   --af-skel: #ece9e3;
   --af-add-bg: #e3f4f1;
   --af-del-bg: #fdecea;
-  --af-shadow: 0 8px 24px rgb(21 22 26 / 0.08);
+  --af-shadow: 0 10px 28px rgb(30 25 20 / 0.07);
   --af-tint-0: #4e535e;
   --af-tint-0-bg: #eceae5;
   --af-tint-1: #2f6fdb;
@@ -100,6 +105,11 @@
   --af-tint-4: #1f7a4a;
   --af-tint-4-bg: #e4f4ea;
   color-scheme: light;
+  --af-in: #faf9f7;
+  --af-claude: #c4622f;
+  --af-codex: #1f8a63;
+  --af-antigravity: #2f6fd6;
+  --af-deepseek: #a23fb0;
 }
 
 @theme inline {
@@ -117,11 +127,16 @@
   --color-orange: var(--af-orange);
   --color-yellow: var(--af-yellow);
   --color-red: var(--af-red);
+  --color-in: var(--af-in);
+  --color-claude: var(--af-claude);
+  --color-codex: var(--af-codex);
+  --color-antigravity: var(--af-antigravity);
+  --color-deepseek: var(--af-deepseek);
   --color-fg: var(--af-text);
   --color-fg-2: var(--af-text-2);
   --color-fg-3: var(--af-text-3);
-  --font-sans: var(--font-plex), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
 }
 
 @layer base {
@@ -132,8 +147,8 @@
   }
   body {
     font-family: var(--font-sans);
-    font-size: 13px;
-    line-height: 1.45;
+    font-size: 14px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
   :focus-visible {
@@ -159,16 +174,16 @@
   .af-panel {
     background: var(--af-panel);
     border: 1px solid var(--af-border-soft);
-    border-radius: 10px;
+    border-radius: 20px;
     box-shadow: var(--af-shadow);
   }
   .af-input {
-    background: var(--af-bg);
+    background: var(--af-in);
     border: 1px solid var(--af-border);
-    border-radius: 6px;
+    border-radius: 12px;
     color: var(--af-text);
-    padding: 5px 8px;
-    font-size: 12px;
+    padding: 8px 12px;
+    font-size: 13px;
   }
   .af-input::placeholder {
     color: var(--af-text-3);
@@ -182,12 +197,12 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    border-radius: 6px;
-    border: 1px solid var(--af-border);
-    background: var(--af-panel-2);
+    border-radius: 999px;
+    border: 1px solid var(--af-border-soft);
+    background: var(--af-panel-3);
     color: var(--af-text);
-    padding: 4px 9px;
-    font-size: 12px;
+    padding: 6px 14px;
+    font-size: 13px;
     font-weight: 500;
     line-height: 1.4;
     transition: background-color 120ms, border-color 120ms;
@@ -209,7 +224,7 @@
     background: var(--af-accent-hover);
     border-color: var(--af-accent-hover);
   }
-  /* Stop: the one destructive action, so it is red, not the lime accent. */
+  /* Stop: the one destructive action, so it is red, not the pink accent. */
   .af-btn-stop {
     border-color: color-mix(in oklab, var(--af-red) 60%, transparent);
     background: color-mix(in oklab, var(--af-red) 16%, transparent);
@@ -224,9 +239,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
     border: 1px solid var(--af-border-soft);
     background: var(--af-panel-2);
     color: var(--af-text-2);
@@ -245,8 +260,9 @@
     gap: 5px;
     border-radius: 999px;
     border: 1px solid var(--af-border-soft);
-    padding: 2px 9px;
-    font-size: 11px;
+    padding: 3px 11px;
+    font-size: 12px;
+    white-space: nowrap;
     color: var(--af-text-2);
     background: transparent;
   }
@@ -578,5 +594,113 @@
   }
   .af-formation .react-flow__node {
     transition: none;
+  }
+}
+
+/* The workspace: chats, accounts, usage. */
+.af-glow {
+  background: radial-gradient(60% 340px at 50% 0, var(--af-live-soft), transparent 70%);
+}
+.af-prompt {
+  background: var(--af-panel);
+  border: 1px solid var(--af-border-soft);
+  border-radius: 24px;
+  box-shadow: var(--af-shadow);
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out;
+}
+.af-prompt:focus-within {
+  border-color: color-mix(in srgb, var(--af-primary) 65%, transparent);
+  box-shadow: 0 0 0 4px var(--af-live-soft), var(--af-shadow);
+}
+.af-prompt textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  background: transparent;
+  color: var(--af-text);
+  outline: none;
+}
+.af-prompt textarea::placeholder {
+  color: var(--af-text-3);
+}
+.af-card {
+  background: var(--af-panel);
+  border: 1px solid var(--af-border-soft);
+  border-radius: 20px;
+}
+.af-card[data-tone="you"] {
+  border-color: color-mix(in srgb, var(--af-yellow) 45%, transparent);
+}
+.af-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  color: var(--af-text-2);
+  font-size: 13px;
+  text-align: left;
+  transition: background-color 120ms ease-out;
+}
+.af-row:hover {
+  background: var(--af-panel);
+  color: var(--af-text);
+}
+.af-row[aria-current="page"] {
+  background: var(--af-panel-2);
+  color: var(--af-text);
+}
+.af-meter {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--af-panel-3);
+}
+.af-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  transition: width 500ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.af-kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--af-panel-2);
+  color: var(--af-text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: center;
+}
+.af-dots {
+  display: inline-flex;
+  gap: 3px;
+}
+.af-dots > i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--af-live);
+  animation: af-pulse 1.2s ease-in-out infinite;
+}
+.af-dots > i:nth-child(2) {
+  animation-delay: 150ms;
+}
+.af-dots > i:nth-child(3) {
+  animation-delay: 300ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .af-dots > i,
+  .af-meter > span {
+    animation: none;
+    transition: none;
+  }
+}
+@media (pointer: coarse) {
+  .af-row,
+  .af-btn {
+    min-height: 44px;
   }
 }

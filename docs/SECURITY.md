@@ -270,6 +270,20 @@ through `npm test` or `pytest`. Use coding mode only for projects that you trust
   ChatGPT plan is used.
 - **Its answer** is text from a model. In a run it can start the one fix round; the coders must check each finding.
 
+### 3.15 Accounts of other tools
+
+- Agent Fleet starts only the official command of each tool (`claude`, `codex`, `agy`, `dsh`). It never opens a sign-in
+  file. A second account is a second configuration folder; the user signs in there in the tool's own window.
+- API keys are removed from the environment of each tool. Agent Fleet's own Python environment is removed too
+  (`core/user_env.py`), so agents use the programs of the user.
+- Only Claude Code has the approval tool of Agent Fleet. The other tools work in their own sandbox or permission mode:
+  "read" changes nothing, "edit" writes in the folder. "Auto" (chats only) lets the tool decide by itself.
+- A run asks before it goes on with another account (`switch_account` approval). There is no automatic switch.
+- The task, the brief and the files that an agent reads go to the company behind its account. Free models can have
+  weaker privacy terms.
+- The project check runs `vendor/openfactory` with Node. It reads the folder and writes only when the user clicks
+  "Set up".
+
 ## 4. What local mode does not provide
 
 - User authentication of any kind.

@@ -62,3 +62,11 @@ DEALINGS IN THE SOFTWARE.
   "no charge" GreenSock license), Lenis (MIT), Motion (MIT), anime.js (MIT), lottie-web (MIT), three.js
   (MIT), postprocessing (Zlib).
 - Not used: **mcp-for-blender** (GPL-3.0; the user chose "not now").
+
+## OpenFactory
+
+- Source: https://github.com/AgentlyLabs/OpenFactory, version 1.33.0, MIT license (`vendor/openfactory/LICENSE`).
+- A copy of its check, standard, steps and templates is in `vendor/openfactory/`. Agent Fleet runs it for the project
+  check, the pace and the set-up of a project (`services/factories.py`). Do not edit the copy.
+- The layout of the workspace (accounts, usage, chats, factories, schedules) follows its terminal screen. The dashboard
+  code is Agent Fleet's own. The logos of Agently and of the AI tools are not used.

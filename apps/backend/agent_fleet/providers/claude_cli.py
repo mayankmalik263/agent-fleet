@@ -4,7 +4,6 @@ Agent Fleet never reads Claude credential files, tokens or cookies."""
 
 import json
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -15,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core.config import Settings, get_settings
+from ..core.user_env import user_env
 
 log = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ def child_env(settings: Settings | None = None) -> dict[str, str]:
     """Environment for Claude Code child processes. API keys are removed so local runs use the
     official subscription login, unless AGENT_FLEET_KEEP_API_KEY_ENV=true."""
     settings = settings or get_settings()
-    env = dict(os.environ)
+    env = user_env()
     if not settings.keep_api_key_env:
         for name in API_CREDENTIAL_ENV:
             env.pop(name, None)

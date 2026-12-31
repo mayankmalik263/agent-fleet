@@ -32,9 +32,13 @@ const MOBILE_VIEWS: { id: MobileView; label: string }[] = [
 function SimpleBody({ ctx, onShowDetails }: { ctx: RunScopeContext; onShowDetails: () => void }) {
   const { live, events, stream } = ctx;
   const formation = useFormation(live.run, live.agents, events);
+  // A plan that waits for the user comes first. Later the answer stands below the graph.
+  const planWaits = live.run.phase === "plan_review" && live.run.status === "awaiting_approval";
+  const report = <ReportPanel run={live.run} tasks={live.tasks} agents={live.agents} runEnded={live.ended} className={planWaits ? "" : "min-h-[40vh]"} />;
   return (
     <div className="flex flex-1 flex-col gap-3 p-3">
       <RunStrip run={live.run} agents={live.agents} waitingCount={formation.waiting.size} />
+      {planWaits ? report : null}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]">
         <AgentNetworkPanel
           title="Agents at work"
@@ -53,7 +57,7 @@ function SimpleBody({ ctx, onShowDetails }: { ctx: RunScopeContext; onShowDetail
         />
         <StoryPanel run={live.run} agents={live.agents} events={events} waitingCount={formation.waiting.size} />
       </div>
-      <ReportPanel run={live.run} tasks={live.tasks} agents={live.agents} runEnded={live.ended} className="min-h-[40vh]" />
+      {planWaits ? null : report}
       <p className="text-center text-[13px] text-fg-3">
         <button type="button" className="text-fg-2 underline underline-offset-2 hover:text-fg" onClick={onShowDetails}>
           Show the agents, timeline and tasks

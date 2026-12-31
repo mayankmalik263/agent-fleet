@@ -160,10 +160,10 @@ export const api = {
     apiFetch<FolderCheck>(`${v1}/workspace/git-init`, { method: "POST", body: JSON.stringify({ path }) }),
   recentFolders: () => apiFetch<string[]>(`${v1}/workspace/recent`),
   plan: (id: string) => apiFetch<PlanRead>(`${v1}/runs/${encodeURIComponent(id)}/plan`),
-  approvePlan: (id: string, secondOpinionModel = "") =>
+  approvePlan: (id: string, secondOpinionModel = "", routing: Record<string, { account_id: string; model: string }> = {}) =>
     apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/approve`, {
       method: "POST",
-      body: JSON.stringify({ second_opinion_model: secondOpinionModel }),
+      body: JSON.stringify({ second_opinion_model: secondOpinionModel, ...(Object.keys(routing).length ? { routing } : {}) }),
     }),
   revisePlan: (id: string, message: string) =>
     apiFetch<RunRead>(`${v1}/runs/${encodeURIComponent(id)}/plan/revise`, {
@@ -183,6 +183,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ note: note || null }),
     }),
+
+  /** The account question of a run: this account goes on. */
+  switchAccount: (id: string, account: { account_id: string; model: string }) =>
+    apiFetch<ApprovalRead>(`${v1}/approvals/${encodeURIComponent(id)}/switch`, { method: "POST", body: JSON.stringify(account) }),
 
   agentDetails: (id: string) => apiFetch<AgentDetails>(`${v1}/agents/${encodeURIComponent(id)}`),
   getTask: (id: string) => apiFetch<TaskRead>(`${v1}/tasks/${encodeURIComponent(id)}`),

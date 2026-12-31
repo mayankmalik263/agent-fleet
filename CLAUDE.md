@@ -25,8 +25,22 @@ When the user asks you to run or record an orchestration:
 ## Current state
 
 - **What it is:** Agent Fleet, a local-first orchestration harness for AI agents. Public wording (user request
-  2026-12-24): not only about Claude Code; it is about orchestrating for the best result. Stay exact: Claude Code runs
-  the agents, Codex runs the ChatGPT reviewer, no other engine works yet.
+  2026-12-24): not only about Claude Code; it is about orchestrating for the best result. Since v2 four tools run
+  agents: Claude Code, Codex (ChatGPT), Antigravity, DeepSeek Harness. Only Claude can plan a team run.
+- **Workspace (v2, merged into `master`; plan with the user's decisions:
+  `docs/plans/2026-12-31-factory-workspace.md`):**
+  - `engines/`: one adapter per tool (find, check, limits, models, one session) with common `SessionEvent`s;
+    `engines/session.py` runs a session. An account = one sign-in folder (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`).
+    Antigravity has one sign-in only; DeepSeek has one account per free provider. Never read sign-in files.
+  - `services/`: `accounts`, `token_usage` (local records of Claude and Codex; new and cached tokens apart), `chats` +
+    `chat_worker` (run in the API process), `live`, `factories` (projects; runs `vendor/openfactory`), `routing`.
+    API: `api/routes_workbench.py`. Tables: migration 0007.
+  - Team runs: `Run.account_id`, `Run.routing_json` (account and model per agent, chosen on the plan screen).
+    `runner/engine_session.py` runs one agent on another tool; `runner/switching.py` asks at a limit
+    (`switch_account` approval). Work never moves without the user's click. Agents never use Opus.
+  - `core/user_env.py`: agents do not get Agent Fleet's own Python environment (ChatGPT's sandbox could not start it).
+  - Antigravity refuses commands without a person (`runs_commands = False`): the plan screen warns, and the final
+    answer starts with "Check this first" when a step was refused.
 - **Repository:** public at https://github.com/mayankmalik263/agent-fleet (MIT license, branch `master`,
   tags `v0.1.0` = milestone-1 prototype, `v0.2.0` = local MVP).
 - **Stack:** Python 3.12 + uv (FastAPI 0.165, SQLAlchemy 2.1, Alembic 1.20, Pydantic 2, MCP SDK 2.3), SQLite (WAL);
@@ -201,6 +215,14 @@ When the user asks you to run or record an orchestration:
   agents loaded, limit 10% on) and follow-up `e89b65c4` (same folder, remembered the conversation).
 
 ## Change log
+
+- 2027-01-01 — Version 2.0.0 (user request: the UI and features of OpenFactory, two Claude accounts,
+  ChatGPT, DeepSeek, Antigravity in one workspace). See "Workspace" above for the files; dashboard in
+  `apps/web/CLAUDE.md`; new `vendor/openfactory/`; README, SECURITY 3.15, THIRD_PARTY. Checks: ruff, mypy, 277 backend
+  tests, `alembic check`, web lint, types, 113 tests, build, 6 browser tests. Real checks on a copy of the data: the same task on
+  all four tools, a chat from Claude to ChatGPT, a workflow on Antigravity, team run `0c54f47b` (Claude plans, ChatGPT
+  codes, DeepSeek writes, Antigravity tests: 10 tests pass, 279k tokens). It showed two bugs, both fixed: ChatGPT got
+  Agent Fleet's own Python, and a refused test command was hidden in the report.
 
 - 2026-12-24 — Version 1.1.0: committed the second-opinion work in parts and tagged `v1.1.0`. README rewritten at the
   top ("An orchestration harness for AI agents", "What is new in v1.1", "Why a harness?"), GitHub About text and
@@ -421,6 +443,13 @@ When the user asks you to run or record an orchestration:
 - 2026-11-19 — Milestone 1: single MCP server with `runs` / `run_events` in SQLite (now in `legacy/`).
 
 ## Open items
+
+- v2 (`feat/factory-workspace`) is merged into `master` and pushed. There is no tag `v2.0.0` yet. The local database moves to 0007 at the next start (backup in
+  `D:\Orchestrator\af-recovery\before-0007`).
+- Not yet seen with real accounts: a second Claude sign-in (the user must sign in: Accounts > Add an account), a real limit
+  in the middle of a run, a schedule that starts by itself.
+- README screenshots still show the v1 dashboard. The Settings page is still a technical, read-only page.
+- If `next dev` cannot find its own files after an install, delete `apps/web/.next/dev` (old cache).
 
 - Second opinion: on by default; not yet seen in a real planned run. The installed Codex
   (0.162, October) does not offer `gpt-6.2-*` / `gpt-6.3-*` to this account; perhaps a Codex update helps.

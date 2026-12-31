@@ -26,6 +26,7 @@ from typing import Any
 
 from ..core.config import Settings, get_settings
 from ..core.redaction import redact_text
+from ..core.user_env import user_env
 from ..runner import process
 
 log = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ class CodexAnswer:
 
 
 def codex_env() -> dict[str, str]:
-    env = dict(os.environ)
+    env = user_env()
     for name in API_CREDENTIAL_ENV:
         env.pop(name, None)
     return env
@@ -105,6 +106,11 @@ def find_codex(settings: Settings | None = None) -> str | None:
     found = shutil.which("codex.exe")
     if found:
         return found
+    # npm: the native program below the shim. It is missing for a moment while Codex updates itself.
+    npm = Path(os.environ.get("APPDATA", "")) / "npm" / "node_modules" / "@openai" / "codex"
+    native = [p for p in npm.glob("node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe") if p.is_file()]
+    if native:
+        return str(native[0])
     # The Codex desktop app keeps the CLI in a folder with a new name after each update: take the newest.
     base = Path(os.environ.get("LOCALAPPDATA", "")) / "OpenAI" / "Codex" / "bin"
     copies = [p for p in base.glob("*/codex.exe") if p.is_file()] if base.is_dir() else []

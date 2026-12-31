@@ -46,6 +46,8 @@ class ExecutionRequest:
     tools: list[str] | None = None
     # Seconds the run waited for the user's approvals; they do not count toward the timeout.
     paused_seconds: Callable[[], float] | None = None
+    # The sign-in folder of another Claude account (CLAUDE_CONFIG_DIR). None: the usual sign-in.
+    config_dir: str | None = None
 
 
 @dataclass
@@ -58,6 +60,8 @@ class ExecutionOutcome:
     timed_out: bool = False
     cancelled: bool = False
     usage: dict[str, Any] | None = None
+    limited: bool = False  # the account has no room left
+    refused: list[str] = field(default_factory=list)  # names of steps that the tool refused
 
 
 # Called for every parsed stream message; return value is ignored. Must not raise for bad input.

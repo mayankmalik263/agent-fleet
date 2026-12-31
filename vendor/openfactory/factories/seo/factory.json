@@ -1,0 +1,36 @@
+{
+  "openfactory": 1,
+  "name": "seo",
+  "title": "SEO",
+  "standard": [
+    "instructions",
+    {
+      "id": "second-review",
+      "title": "Someone else reads every page before it goes live"
+    },
+    {
+      "id": "goal",
+      "station": "find",
+      "title": "One result is agreed, and it is counted",
+      "why": "Visits alone pay for nothing: a page earns its place by what readers do next, like signing up."
+    },
+    {
+      "id": "searched",
+      "station": "find",
+      "title": "Every page answers a search people make",
+      "why": "A page nobody looks for is never found, however good it is."
+    },
+    {
+      "id": "sources",
+      "station": "check",
+      "title": "Every fact on a page has a source",
+      "why": "One wrong number costs the trust of readers and of search engines."
+    },
+    {
+      "id": "looked-back",
+      "station": "ship",
+      "title": "Every page is looked at again after it went live",
+      "why": "Search takes weeks to answer. Without a second look, nobody learns what worked."
+    }
+  ]
+}
