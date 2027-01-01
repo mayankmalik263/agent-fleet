@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **Agent Fleet is now [Hecaton Agent](https://github.com/mayankmalik263/hecaton-agent).** New versions, the Windows app and all
+> new work are in the new repository. This one stays at v2.0.0 and gets no more updates.
+
 <div align="center">
 
 <picture>
